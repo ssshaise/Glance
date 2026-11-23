@@ -1,10 +1,10 @@
-"""Frameless Always-on-Top Explanation & Chat Overlay Window."""
+"""Frameless Always-on-Top Explanation & Chat Overlay Window (Obsidian UI)."""
 
 from __future__ import annotations
 
 import uuid
 from typing import Optional, List
-from PySide6.QtCore import Qt, QPoint, QThread, Signal, Slot
+from PySide6.QtCore import Qt, QPoint, QThread, Signal, Slot, QSize
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
     QApplication,
 )
-from PySide6.QtGui import QColor, QScreen
+from PySide6.QtGui import QColor, QScreen, QPixmap, QPainter
 
 from glance.agent.state import GlanceState
 from glance.agent.graph import AgentRunner
@@ -30,9 +30,29 @@ from glance.ui.components.chat_bubble import ChatBubble
 from glance.ui.thought_drawer import ThoughtDrawer
 
 
+def create_header_icon() -> QPixmap:
+    """Creates the purple pill-in-circle icon for the header."""
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    
+    # Outer circle
+    painter.setBrush(QColor(124, 58, 237))  # #7c3aed
+    painter.setPen(Qt.NoPen)
+    painter.drawEllipse(2, 2, 28, 28)
+    
+    # Inner pills
+    painter.setBrush(QColor(255, 255, 255))
+    painter.drawRoundedRect(10, 10, 4, 12, 2, 2)
+    painter.drawRoundedRect(18, 10, 4, 12, 2, 2)
+    
+    painter.end()
+    return pixmap
+
+
 class AgentWorker(QThread):
     """Background worker executing LangGraph state graph asynchronously."""
-
     status_signal = Signal(str)
     plan_signal = Signal(str, list, str)
     token_signal = Signal(str)
@@ -53,7 +73,7 @@ class AgentWorker(QThread):
 
 
 class ExplanationOverlay(QWidget):
-    """Modern glassmorphic frameless overlay window positioned near cursor."""
+    """Modern glassmorphic frameless overlay window matching Obsidian aesthetic."""
 
     open_settings_requested = Signal()
     agent_started_signal = Signal()
@@ -76,86 +96,67 @@ class ExplanationOverlay(QWidget):
         self._current_assistant_bubble: Optional[ChatBubble] = None
 
         self.setFixedWidth(540)
-        self.setFixedHeight(620)
+        self.setFixedHeight(680)
         self._init_ui()
 
     def _init_ui(self) -> None:
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(12, 12, 12, 12)
 
-        # Card container with glassmorphic border & shadow
+        # Card container 
         self.card = QWidget()
         self.card.setStyleSheet("""
             QWidget#overlayCard {
-                background-color: #12141d;
-                border: 1px solid rgba(124, 58, 237, 0.4);
-                border-radius: 16px;
+                background-color: #0d0d12;
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 12px;
             }
         """)
         self.card.setObjectName("overlayCard")
 
         # Shadow
         shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(30)
-        shadow.setColor(QColor(0, 0, 0, 180))
-        shadow.setOffset(0, 8)
+        shadow.setBlurRadius(40)
+        shadow.setColor(QColor(0, 0, 0, 220))
+        shadow.setOffset(0, 10)
         self.card.setGraphicsEffect(shadow)
 
         card_layout = QVBoxLayout(self.card)
-        card_layout.setContentsMargins(16, 14, 16, 14)
-        card_layout.setSpacing(10)
+        card_layout.setContentsMargins(0, 0, 0, 0)
+        card_layout.setSpacing(0)
 
         # --- 1. Top Header Bar ---
-        header_layout = QHBoxLayout()
-        header_layout.setSpacing(8)
+        header_widget = QWidget()
+        header_widget.setStyleSheet("background-color: transparent;")
+        header_layout = QHBoxLayout(header_widget)
+        header_layout.setContentsMargins(20, 20, 20, 16)
+        header_layout.setSpacing(12)
 
-        # Logo & App Title
-        lbl_logo = QLabel("✦ Glance")
-        lbl_logo.setStyleSheet("color: #a78bfa; font-weight: 800; font-size: 14px; letter-spacing: 0.5px;")
+        # Logo
+        lbl_logo = QLabel()
+        lbl_logo.setPixmap(create_header_icon().scaled(28, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         header_layout.addWidget(lbl_logo)
 
-        # Active Window context pill
-        self.lbl_window = QLabel("")
-        self.lbl_window.setStyleSheet("""
-            background: #1a1c28;
-            color: #94a3b8;
-            font-size: 11px;
-            font-weight: 500;
-            padding: 3px 8px;
-            border-radius: 6px;
-            border: 1px solid rgba(255,255,255,0.06);
-        """)
-        self.lbl_window.setMaximumWidth(200)
-        header_layout.addWidget(self.lbl_window)
-
+        # Title and Status VStack
+        title_layout = QVBoxLayout()
+        title_layout.setSpacing(2)
+        
+        lbl_title = QLabel("Obsidian Agent")
+        lbl_title.setStyleSheet("color: #f8fafc; font-weight: 800; font-size: 16px; letter-spacing: -0.5px; border: none;")
+        title_layout.addWidget(lbl_title)
+        
+        self.lbl_status = QLabel("🟢 Capturing Context")
+        self.lbl_status.setStyleSheet("color: #10b981; font-weight: 500; font-size: 12px; border: none;")
+        title_layout.addWidget(self.lbl_status)
+        
+        header_layout.addLayout(title_layout)
         header_layout.addStretch()
-
-        # Privacy Badge
-        self.lbl_privacy = QLabel("🛡️ Safe")
-        self.lbl_privacy.setStyleSheet("color: #10b981; font-size: 10px; font-weight: 600;")
-        header_layout.addWidget(self.lbl_privacy)
-
-        # Settings Shortcut Button
-        self.btn_settings = QPushButton("⚙️")
-        self.btn_settings.setToolTip("Open Settings & Models")
-        self.btn_settings.setFixedSize(26, 26)
-        self.btn_settings.setStyleSheet("QPushButton { background: #1e2130; border: none; border-radius: 6px; } QPushButton:hover { background: #2a2e42; }")
-        self.btn_settings.clicked.connect(self.open_settings_requested.emit)
-        header_layout.addWidget(self.btn_settings)
-
-        # TTS Button
-        self.btn_tts_all = QPushButton("🔊")
-        self.btn_tts_all.setToolTip("Read explanation aloud")
-        self.btn_tts_all.setFixedSize(26, 26)
-        self.btn_tts_all.setStyleSheet("QPushButton { background: #1e2130; border: none; border-radius: 6px; } QPushButton:hover { background: #7c3aed; }")
-        self.btn_tts_all.clicked.connect(self._toggle_tts_all)
-        header_layout.addWidget(self.btn_tts_all)
 
         # Pin Button
         self.btn_pin = QPushButton("📌")
         self.btn_pin.setToolTip("Pin window on top")
         self.btn_pin.setFixedSize(26, 26)
-        self.btn_pin.setStyleSheet("QPushButton { background: #1e2130; border: none; border-radius: 6px; } QPushButton:hover { background: #2a2e42; }")
+        self.btn_pin.setStyleSheet("QPushButton { background: transparent; color: #94a3b8; border: none; font-size: 14px; } QPushButton:hover { color: #f8fafc; }")
         self.btn_pin.clicked.connect(self._toggle_pin)
         header_layout.addWidget(self.btn_pin)
 
@@ -163,22 +164,19 @@ class ExplanationOverlay(QWidget):
         self.btn_close = QPushButton("✕")
         self.btn_close.setToolTip("Close")
         self.btn_close.setFixedSize(26, 26)
-        self.btn_close.setStyleSheet("QPushButton { background: #1e2130; color: #ef4444; border: none; border-radius: 6px; font-weight: bold; } QPushButton:hover { background: #ef4444; color: #ffffff; }")
+        self.btn_close.setStyleSheet("QPushButton { background: transparent; color: #94a3b8; border: none; font-size: 14px; font-weight: bold; } QPushButton:hover { color: #ef4444; }")
         self.btn_close.clicked.connect(self.hide_overlay)
         header_layout.addWidget(self.btn_close)
 
-        card_layout.addLayout(header_layout)
+        card_layout.addWidget(header_widget)
 
-        # --- 2. Mode Selector Bar ---
-        self.mode_selector = ModeSelector(current_mode=get_settings().default_mode)
-        self.mode_selector.mode_changed.connect(self._on_mode_switched)
-        card_layout.addWidget(self.mode_selector)
+        # Separator
+        sep1 = QWidget()
+        sep1.setFixedHeight(1)
+        sep1.setStyleSheet("background-color: rgba(255, 255, 255, 0.05);")
+        card_layout.addWidget(sep1)
 
-        # --- 3. Thought Process Drawer ---
-        self.thought_drawer = ThoughtDrawer()
-        card_layout.addWidget(self.thought_drawer)
-
-        # --- 4. Conversation Scroll Area ---
+        # --- 2. Conversation Scroll Area ---
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setStyleSheet("background: transparent; border: none;")
@@ -186,59 +184,83 @@ class ExplanationOverlay(QWidget):
         self.chat_container = QWidget()
         self.chat_container.setStyleSheet("background: transparent;")
         self.chat_layout = QVBoxLayout(self.chat_container)
-        self.chat_layout.setContentsMargins(0, 0, 0, 0)
-        self.chat_layout.setSpacing(10)
+        self.chat_layout.setContentsMargins(16, 16, 16, 16)
+        self.chat_layout.setSpacing(16)
         self.chat_layout.addStretch()
 
         self.scroll_area.setWidget(self.chat_container)
         card_layout.addWidget(self.scroll_area)
 
-        # Status Bar / Activity Indicator
-        self.lbl_status = QLabel("Ready")
-        self.lbl_status.setStyleSheet("color: #64748b; font-size: 11px; font-weight: 500;")
-        card_layout.addWidget(self.lbl_status)
+        # Separator
+        sep2 = QWidget()
+        sep2.setFixedHeight(1)
+        sep2.setStyleSheet("background-color: rgba(255, 255, 255, 0.05);")
+        card_layout.addWidget(sep2)
 
-        # --- 5. Bottom Input Box ---
+        # --- 3. Bottom Controls Area ---
+        bottom_widget = QWidget()
+        bottom_widget.setStyleSheet("background-color: #111116; border-bottom-left-radius: 12px; border-bottom-right-radius: 12px;")
+        bottom_layout = QVBoxLayout(bottom_widget)
+        bottom_layout.setContentsMargins(16, 12, 16, 16)
+        bottom_layout.setSpacing(12)
+
+        # Mode Selector Bar
+        self.mode_selector = ModeSelector(current_mode=get_settings().default_mode)
+        self.mode_selector.mode_changed.connect(self._on_mode_switched)
+        bottom_layout.addWidget(self.mode_selector)
+
+        # Input Box Row
         input_row = QHBoxLayout()
-        input_row.setSpacing(6)
+        input_row.setSpacing(8)
 
         self.input_query = QLineEdit()
-        self.input_query.setPlaceholderText("Ask a follow-up question...")
-        self.input_query.setFixedHeight(36)
+        self.input_query.setPlaceholderText("Ask follow-up...")
+        self.input_query.setFixedHeight(44)
+        self.input_query.setStyleSheet("""
+            QLineEdit {
+                background-color: #0a0a0f;
+                color: #f8fafc;
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 6px;
+                padding: 10px 14px;
+                font-size: 14px;
+            }
+            QLineEdit:focus {
+                border: 1px solid rgba(124, 58, 237, 0.6);
+            }
+        """)
         self.input_query.returnPressed.connect(self._send_followup)
         input_row.addWidget(self.input_query)
 
-        self.btn_send = QPushButton("Send")
-        self.btn_send.setFixedHeight(36)
+        self.btn_send = QPushButton("↑")
+        self.btn_send.setFixedSize(40, 40)
+        self.btn_send.setStyleSheet("""
+            QPushButton {
+                background: #a78bfa;
+                color: #ffffff;
+                font-size: 20px;
+                font-weight: bold;
+                border-radius: 6px;
+                padding-bottom: 2px;
+            }
+            QPushButton:hover {
+                background: #8b5cf6;
+            }
+        """)
         self.btn_send.clicked.connect(self._send_followup)
         input_row.addWidget(self.btn_send)
 
-        card_layout.addLayout(input_row)
+        bottom_layout.addLayout(input_row)
+        card_layout.addWidget(bottom_widget)
+        
         main_layout.addWidget(self.card)
 
     def display_capture(self, payload: CapturePayload) -> None:
         """Called when a new selection is captured from the OS."""
+        self.lbl_status.setText("🟢 Capturing Context")
+        
         # 1. Process capture with guardrails & OCR
         selected, page_context, b64_img, guardrail = ContextExtractor.process_capture(payload)
-
-        # Update window title
-        short_title = payload.window_title[:28] + "..." if len(payload.window_title) > 28 else payload.window_title
-        self.lbl_window.setText(f"📄 {short_title}")
-
-        # Update guardrail badge
-        if guardrail.is_blocked:
-            self.lbl_privacy.setText("🛡️ Blocked")
-            self.lbl_privacy.setStyleSheet("color: #ef4444; font-size: 10px; font-weight: 600;")
-            self._show_blocked_message(guardrail.reason or "Sensitive content blocked.")
-            self._position_near(payload.cursor_x, payload.cursor_y)
-            self.show()
-            return
-        elif guardrail.redactions:
-            self.lbl_privacy.setText("🛡️ Redacted")
-            self.lbl_privacy.setStyleSheet("color: #f59e0b; font-size: 10px; font-weight: 600;")
-        else:
-            self.lbl_privacy.setText("🛡️ Safe")
-            self.lbl_privacy.setStyleSheet("color: #10b981; font-size: 10px; font-weight: 600;")
 
         # Fallback if no text selected
         if not selected:
@@ -260,12 +282,12 @@ class ExplanationOverlay(QWidget):
         # Clear chat container
         self._clear_chat()
 
-        # Add initial user snippet bubble
-        user_bubble = ChatBubble(sender="user", text=f"**Selection**:\n{selected}")
+        # Add initial user snippet bubble (TARGET CONTEXT)
+        user_bubble = ChatBubble(sender="user", text=selected, mode=mode)
         self.chat_layout.insertWidget(self.chat_layout.count() - 1, user_bubble)
 
-        # Add assistant placeholder bubble
-        self._current_assistant_bubble = ChatBubble(sender="assistant", text="*Analyzing context and reasoning...*")
+        # Add assistant placeholder bubble (Technical Analysis)
+        self._current_assistant_bubble = ChatBubble(sender="assistant", text="*Analyzing context and reasoning...*", mode=mode)
         self.chat_layout.insertWidget(self.chat_layout.count() - 1, self._current_assistant_bubble)
 
         # Position and show
@@ -276,11 +298,6 @@ class ExplanationOverlay(QWidget):
 
         # Launch Agent Worker
         self._launch_worker(self._current_state)
-
-    def _show_blocked_message(self, reason: str) -> None:
-        self._clear_chat()
-        bubble = ChatBubble(sender="assistant", text=f"⚠️ **Privacy Shield Activated**\n\n{reason}")
-        self.chat_layout.insertWidget(self.chat_layout.count() - 1, bubble)
 
     def _launch_worker(self, state: GlanceState) -> None:
         if self._worker and self._worker.isRunning():
@@ -296,17 +313,12 @@ class ExplanationOverlay(QWidget):
 
     @Slot(str)
     def _on_status(self, status: str) -> None:
-        self.lbl_status.setText(status)
+        # We don't display status in the UI natively anymore beyond the top title bar
+        pass
 
     @Slot(str, list, str)
     def _on_plan(self, plan: str, queries: list, page_ctx: str) -> None:
-        cat = self._current_state.classification if self._current_state else ""
-        self.thought_drawer.update_details(
-            plan=plan,
-            category=cat,
-            search_queries=queries,
-            page_context=page_ctx,
-        )
+        pass
 
     @Slot(str)
     def _on_token(self, token_content: str) -> None:
@@ -317,7 +329,7 @@ class ExplanationOverlay(QWidget):
     @Slot(object)
     def _on_finished(self, final_state: GlanceState) -> None:
         self._current_state = final_state
-        self.lbl_status.setText("✅ Complete")
+        self.lbl_status.setText("✅ Analysis Complete")
         self.agent_finished_signal.emit()
         self._scroll_to_bottom()
 
@@ -328,12 +340,16 @@ class ExplanationOverlay(QWidget):
 
         self.input_query.clear()
 
-        # Add user query bubble
-        user_bubble = ChatBubble(sender="user", text=text)
-        self.chat_layout.insertWidget(self.chat_layout.count() - 1, user_bubble)
+        # Since it's a chat, the user message needs to just be text, not a Target Context block
+        # For simplicity in this demo, we'll append text right to the conversation
+        user_msg = QWidget()
+        lbl = QLabel(f"**You:** {text}")
+        lbl.setStyleSheet("color: #94a3b8; font-size: 13px; font-weight: 500;")
+        lbl.setWordWrap(True)
+        self.chat_layout.insertWidget(self.chat_layout.count() - 1, lbl)
 
         # Add assistant response bubble
-        self._current_assistant_bubble = ChatBubble(sender="assistant", text="*Thinking...*")
+        self._current_assistant_bubble = ChatBubble(sender="assistant", text="*Thinking...*", mode=self.mode_selector.get_mode())
         self.chat_layout.insertWidget(self.chat_layout.count() - 1, self._current_assistant_bubble)
         self._scroll_to_bottom()
 
@@ -347,27 +363,17 @@ class ExplanationOverlay(QWidget):
         self._current_state.mode = new_mode
         self._current_state.user_query = f"Please re-explain in {new_mode.upper()} mode."
         
-        self._current_assistant_bubble = ChatBubble(sender="assistant", text=f"*Switching to {new_mode.upper()} mode...*")
+        self._current_assistant_bubble = ChatBubble(sender="assistant", text=f"*Switching to {new_mode.upper()} mode...*", mode=new_mode)
         self.chat_layout.insertWidget(self.chat_layout.count() - 1, self._current_assistant_bubble)
         self._scroll_to_bottom()
         self._launch_worker(self._current_state)
 
-    def _toggle_tts_all(self) -> None:
-        tts = get_tts()
-        if tts.is_speaking:
-            tts.stop()
-            self.btn_tts_all.setText("🔊")
-        else:
-            if self._current_state and self._current_state.explanation:
-                tts.speak(self._current_state.explanation)
-                self.btn_tts_all.setText("⏹️")
-
     def _toggle_pin(self) -> None:
         self._is_pinned = not self._is_pinned
         if self._is_pinned:
-            self.btn_pin.setStyleSheet("QPushButton { background: #7c3aed; color: white; border-radius: 6px; }")
+            self.btn_pin.setStyleSheet("QPushButton { background: transparent; color: #a78bfa; border: none; font-size: 14px; }")
         else:
-            self.btn_pin.setStyleSheet("QPushButton { background: #1e2130; border: none; border-radius: 6px; }")
+            self.btn_pin.setStyleSheet("QPushButton { background: transparent; color: #94a3b8; border: none; font-size: 14px; } QPushButton:hover { color: #f8fafc; }")
 
     def hide_overlay(self) -> None:
         get_tts().stop()

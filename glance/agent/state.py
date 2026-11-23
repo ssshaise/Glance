@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Dict, Any, Optional, Sequence, Annotated
+from typing import List, Dict, Any, Optional, Sequence, Annotated, Tuple
 from dataclasses import dataclass, field
 from langchain_core.messages import BaseMessage
 import operator
@@ -17,6 +17,7 @@ class GlanceState:
     window_title: str = ""
     page_context: str = ""  # Surrounding OCR or document context
     screenshot_b64: str = ""
+    image: str = ""  # Alias for screenshot_b64
     mode: str = "deep_dive"  # eli5, deep_dive, code, translate, summarize
     
     # Classification & Planning
@@ -31,5 +32,9 @@ class GlanceState:
     user_query: str = ""  # Follow up prompt if multi-turn
     messages: Annotated[Sequence[BaseMessage], operator.add] = field(default_factory=list)
     
+    # Coordinate info for visual pointing
+    cursor_pos: Tuple[int, int] = (0, 0)
+    window_rect: Tuple[int, int, int, int] = (0, 0, 1920, 1080)
+
     # Security/Guardrail info
     guardrail_status: Dict[str, Any] = field(default_factory=dict)

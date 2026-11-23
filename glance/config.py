@@ -31,7 +31,7 @@ class GlanceSettings(BaseModel):
     gemini_model: str = Field(default="gemini-2.0-flash")
     openai_model: str = Field(default="gpt-4o-mini")
     anthropic_model: str = Field(default="claude-3-5-sonnet-20241022")
-    groq_model: str = Field(default="llama-3.3-70b-versatile")
+    groq_model: str = Field(default="openai/gpt-oss-20b")
     ollama_model: str = Field(default="llama3.2")
     local_openai_model: str = Field(default="local-model")
     

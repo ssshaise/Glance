@@ -1,45 +1,59 @@
-# ✦ Glance — Context-Aware AI Cursor Companion
+# ✦ Glance — Live Context-Aware AI Cursor Companion (Inspired by HeyClicky)
 
-**Glance** is an educational and research AI companion that lives in your Windows System Tray, hovers near your cursor when awakened, automatically captures active screen and highlighted context from any document or application without friction, routes queries through a multi-provider LangGraph agent with privacy guardrails and web search, and presents rich explanations with interactive follow-up chat, thought drawers, and offline TTS in a modern PySide6 overlay.
+**Glance** is a live, context-aware AI desktop companion inspired by [HeyClicky](https://github.com/farzaa/clicky). It lives quietly in your Windows System Tray and next to your cursor. Whenever you press **`Alt+G`** or highlight text, Glance instantly captures your active screen, reads the surrounding UI/document context with native Windows OCR & multimodal vision, and explains whatever you highlighted or are looking at **in direct relation to the context of your screen**.
 
 ---
 
 ## 🌟 How It Works
 
-1. **System Tray Lifecycle**:
-   - Launching `python run.py` puts Glance quietly into your **Windows System Tray**.
-   - **Right-click the tray icon** to access `⚙️ Settings...`, `📚 Research History...`, or toggle the companion.
-   - No unnecessary large windows on startup.
+1. **Instant Screen & Context Understanding (`Alt+G`)**:
+   - Press **`Alt+G`** anywhere across Windows.
+   - If text is highlighted: Glance explains the snippet in the **exact context of the active window/document**.
+   - If no text is highlighted: Glance inspects the window and screen area around your cursor, recognizes what you are looking at, and explains it!
 
-2. **Cursor Companion (`Alt+G`)**:
-   - Press **`Alt+G`** anywhere on Windows to awaken the mascot.
-   - The glowing **✦ Glance** companion icon will smoothly follow and hover near your mouse cursor.
-   - It is transparent to mouse clicks, allowing you to highlight text effortlessly without obstruction.
+2. **HeyClicky-Style Visual Companion**:
+   - The glowing **✦ Glance** mascot smoothly hovers near your mouse cursor.
+   - Transparent to mouse clicks so your workflow is never obstructed.
+   - Dragging to highlight text while the mascot is active automatically triggers the explanation popup without extra clicks.
 
-3. **Zero-Click Automatic Selection Capture**:
-   - With the mascot hovering near your cursor, **simply highlight any text** (in a PDF, browser, IDE, or doc).
-   - Glance **automatically** captures the highlighted text, active window, and OCR context, and opens the Explanation Overlay popup immediately — **zero extra clicks or permission prompts required**!
+3. **Hybrid Vision & Native Windows OCR + UIAutomation**:
+   - **Zero-Install Hardware-Accelerated Windows OCR**: Uses `Windows.Media.Ocr` natively (via `winsdk`) to read text from any window or screen without needing external binaries.
+   - **Windows UIAutomation (UIA) DOM Tree**: Deeply inspects native UI controls, element types (buttons, textboxes, links), automation IDs, and bounding rectangles directly under the cursor.
+   - **Multimodal Screen Vision**: Directly feeds high-resolution screen captures to vision models (Gemini, GPT-4o, Claude 3.5 Sonnet) so the agent literally **sees** your screen layout, diagrams, code line numbers, and buttons.
 
-4. **Pre-Selected Text Trigger**:
-   - If you highlight text first and *then* press **`Alt+G`**, Glance automatically awakens and opens the Explanation Overlay with your pre-selected text right at your cursor.
+4. **Visual Pointing Beacon (`[POINT:x,y]`)**:
+   - When Glance explains an element, it renders an animated, pulsing radar beacon and callout pill directly on your screen targeting the exact UI feature or button.
+   - Transparent click-through overlay (`WS_EX_TRANSPARENT | WS_EX_LAYERED`) with clickable target chips in the chat bubble.
 
-5. **Privacy Guardrails**:
-   - Automatically detects and redacts API keys (Groq, OpenAI, Google AI, GitHub, AWS, JWTs), passwords, credit cards, and SSNs.
-   - Sensitive window blacklist prevents captures from password vaults (1Password, Bitwarden, KeePass) and banking portals.
+5. **Multi-Monitor Per-Monitor High-DPI Scaling**:
+   - True `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2` support across mixed 100%, 150%, 200% scaling monitors.
+   - Handles negative desktop coordinates and multi-monitor bounds seamlessly.
 
-6. **Multi-Provider LLM Engine**:
-   - **Groq LPU (Ultra-Fast Cloud Inference)**: `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `mixtral-8x7b-32768`.
-   - **Google Gemini**: `gemini-2.0-flash`, `gemini-1.5-pro`.
+6. **Semantic History with `sqlite-vec`**:
+   - Local 384-dimensional dense vector embeddings generated via `sentence-transformers` (`all-MiniLM-L6-v2`) with deterministic fallback.
+   - In-database vector similarity search (`sqlite-vec` `vec0` virtual table) allowing natural-language semantic querying of past explanations and screen sessions.
+
+7. **Multi-Provider Fast Inference**:
+   - **Groq LPU (Ultra-Fast Cloud Inference)**: Real-time streaming with `openai/gpt-oss-20b`, `llama-3.1-8b-instant`, `qwen/qwen3.8-27b`.
+   - **Google Gemini**: `gemini-2.0-flash`, `gemini-1.5-pro` (multimodal vision + text).
    - **OpenAI**: `gpt-4o`, `gpt-4o-mini`.
    - **Anthropic Claude**: `claude-3-5-sonnet`.
-   - **Local LLMs (100% Offline)**: Ollama (`llama3.2`, `qwen2.5-coder`, `deepseek-r1`) or LM Studio / LocalAI.
-   - **Live "Test Connection"**: One-click verification tool in the Settings window.
+   - **Local LLMs (100% Offline)**: Ollama (`llama3.2`, `qwen2.5-coder`) or LM Studio.
 
-7. **Explanation Modes & Thought Drawer**:
-   - 🧒 **ELI5** | 🔬 **Deep Dive** | 💻 **Code Logic** | 🌐 **Translate** | 📝 **Summary**.
-   - Collapsible **"Thought Process & Plan Drawer"** showing the agent's internal reasoning, category classification, and OCR context.
-   - Built-in offline speech synthesis (`pyttsx3` / Windows SAPI5) to listen to explanations read aloud.
-   - Follow-up chat input for interactive multi-turn Q&A.
+8. **Production Packaging & Code Signing**:
+   - Turnkey PyInstaller single-folder/one-file bundle (`glance.spec`).
+   - Professional Windows installer generation with Inno Setup (`installer.iss`).
+   - Automated build & Authenticode signing scripts (`scripts/build.py`, `scripts/sign.ps1`).
+
+5. **Voice Narration (TTS)**:
+   - Built-in offline speech synthesis (Windows SAPI5 / `pyttsx3`) allows Clicky to read explanations aloud with a single click.
+
+6. **Modern Shadcn Overlay Panel**:
+   - Real-time token streaming with syntax highlighting.
+   - **Screen Context Tab**: Live view of captured screenshot, active window title, and OCR extracted document text.
+   - **History Tab**: Review and restore past sessions from SQLite.
+   - **Quick Mode Chips**: Switch between ELI5, Deep Dive, Code Logic, Translate, and Summary with one click.
+   - Interactive follow-up Q&A input.
 
 ---
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Callable, Optional, Dict, Any, Generator
 from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import HumanMessage, AIMessage
 
 from glance.agent.state import GlanceState
@@ -52,9 +52,8 @@ def build_glance_graph() -> Any:
     workflow.add_edge("web_search", "synthesize")
     workflow.add_edge("synthesize", END)
 
-    # SQLite Checkpointer
-    conn = sqlite3.connect(CHECKPOINT_DB_PATH, check_same_thread=False)
-    checkpointer = SqliteSaver(conn)
+    # In-memory checkpointer for fast, lock-free thread-safe execution
+    checkpointer = MemorySaver()
     return workflow.compile(checkpointer=checkpointer)
 
 
@@ -84,6 +83,9 @@ class AgentRunner:
         if on_status:
             on_status("🔍 Classifying selection...")
 
+        from glance.agent.nodes import set_token_callback
+        set_token_callback(on_token)
+
         # Run up to synthesis node to gather plan/search results
         final_state = state
         try:
@@ -111,8 +113,6 @@ class AgentRunner:
                     elif node_name == "synthesize":
                         state.explanation = node_output.get("explanation", "")
                         state.messages = node_output.get("messages", state.messages)
-                        if on_token:
-                            on_token(state.explanation)
             
             final_state = state
 
@@ -138,8 +138,10 @@ class AgentRunner:
             state.explanation = f"⚠️ **Error**: {e}\n\nPlease check API Keys and Model Settings in the Dashboard."
             if on_token:
                 on_token(state.explanation)
+        finally:
+            set_token_callback(None)
 
         if on_status:
-            on_status("✅ Ready")
+            on_status("Ready")
 
         return final_state

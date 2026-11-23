@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import ctypes.wintypes
 import io
 import threading
 import time
@@ -20,6 +21,23 @@ from PIL import Image
 from pynput import keyboard, mouse
 
 from glance.config import get_settings
+
+# Configure 64-bit ctypes Win32 API signatures to prevent pointer truncation & silent access violations (0xC0000005)
+try:
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = ctypes.wintypes.HWND
+    user32.GetWindowTextLengthW.argtypes = [ctypes.wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [ctypes.wintypes.HWND, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetWindowRect.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.RECT)]
+    user32.GetWindowRect.restype = ctypes.wintypes.BOOL
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(ctypes.wintypes.POINT)]
+    user32.GetCursorPos.restype = ctypes.wintypes.BOOL
+except Exception as _ctypes_init_err:
+    print(f"[Glance] Note: ctypes Win32 signature initialization: {_ctypes_init_err}")
+
 
 
 @dataclass
@@ -34,7 +52,36 @@ class CapturePayload:
 
 
 class WindowHelper:
-    """Windows API helper for foreground window detection and positioning."""
+    """Windows API helper for foreground window detection, DPI awareness, and positioning."""
+
+    @staticmethod
+    def init_dpi_awareness() -> None:
+        """Initializes Windows Per-Monitor v2 DPI Awareness."""
+        try:
+            # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except Exception:
+            try:
+                # Fallback for Windows 8.1 / 10 older builds: PROCESS_PER_MONITOR_DPI_AWARE = 2
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                try:
+                    ctypes.windll.user32.SetProcessDPIAware()
+                except Exception:
+                    pass
+
+    @staticmethod
+    def get_dpi_scale_for_window(hwnd: int) -> float:
+        """Returns the DPI scale factor for a given window handle (e.g. 1.0, 1.25, 1.5, 2.0)."""
+        try:
+            user32 = ctypes.windll.user32
+            if hasattr(user32, "GetDpiForWindow"):
+                dpi = user32.GetDpiForWindow(hwnd)
+                if dpi > 0:
+                    return dpi / 96.0
+        except Exception:
+            pass
+        return 1.0
 
     @staticmethod
     def get_foreground_window_info() -> Tuple[str, Tuple[int, int, int, int]]:
@@ -42,25 +89,29 @@ class WindowHelper:
         try:
             user32 = ctypes.windll.user32
             hwnd = user32.GetForegroundWindow()
-            if not hwnd:
+            if not hwnd or hwnd <= 0:
                 return "Desktop", (0, 0, 1920, 1080)
 
-            # Get Window Title
+            # Get Window Title safely
             length = user32.GetWindowTextLengthW(hwnd)
-            buf = ctypes.create_unicode_buffer(length + 1)
-            user32.GetWindowTextW(hwnd, buf, length + 1)
-            title = buf.value or "Desktop"
+            title = "Desktop"
+            if 0 < length < 2048:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value or "Desktop"
 
-            # Get Window Rect
+            # Get Window Rect in physical screen coordinates
             rect = ctypes.wintypes.RECT()
-            user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            return title, (rect.left, rect.top, rect.right, rect.bottom)
+            success = user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            if success and rect.right > rect.left and rect.bottom > rect.top:
+                return title, (rect.left, rect.top, rect.right, rect.bottom)
+            return title, (0, 0, 1920, 1080)
         except Exception:
             return "Desktop", (0, 0, 1920, 1080)
 
     @staticmethod
     def get_cursor_position() -> Tuple[int, int]:
-        """Returns current mouse cursor coordinates."""
+        """Returns current mouse cursor coordinates in screen space."""
         try:
             pt = ctypes.wintypes.POINT()
             ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
@@ -70,23 +121,50 @@ class WindowHelper:
 
 
 class ScreenCapture:
-    """High-performance screenshot grabber using MSS."""
+    """High-performance multi-monitor and per-monitor screenshot grabber using MSS."""
+
+    _lock = threading.Lock()
 
     @staticmethod
-    def capture_region(rect: Optional[Tuple[int, int, int, int]] = None) -> Tuple[Optional[Image.Image], str]:
-        """Captures specified screen rectangle or entire primary monitor and returns PIL + Base64."""
+    def get_monitor_for_point(x: int, y: int) -> dict:
+        """Finds the MSS monitor dictionary containing the given point."""
         try:
-            with mss.mss() as sct:
-                if rect and rect[2] > rect[0] and rect[3] > rect[1]:
-                    left, top, right, bottom = rect
-                    width = max(100, right - left)
-                    height = max(100, bottom - top)
-                    monitor = {"top": max(0, top), "left": max(0, left), "width": width, "height": height}
-                else:
-                    monitor = sct.monitors[1]  # Primary monitor
+            with ScreenCapture._lock:
+                with mss.mss() as sct:
+                    for m in sct.monitors[1:]:
+                        if (
+                            m["left"] <= x < m["left"] + m["width"]
+                            and m["top"] <= y < m["top"] + m["height"]
+                        ):
+                            return m
+                    return sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        except Exception:
+            return {"top": 0, "left": 0, "width": 1920, "height": 1080}
 
-                sct_img = sct.grab(monitor)
-                img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+    @staticmethod
+    def capture_region(
+        rect: Optional[Tuple[int, int, int, int]] = None,
+        cursor_pos: Optional[Tuple[int, int]] = None,
+    ) -> Tuple[Optional[Image.Image], str]:
+        """Captures specified screen rectangle or monitor containing the cursor and returns PIL + Base64."""
+        try:
+            with ScreenCapture._lock:
+                with mss.mss() as sct:
+                    if rect and rect[2] > rect[0] and rect[3] > rect[1]:
+                        left, top, right, bottom = rect
+                        width = max(100, right - left)
+                        height = max(100, bottom - top)
+                        # Note: Support negative left/top coordinates across multi-monitor displays
+                        monitor = {"top": top, "left": left, "width": width, "height": height}
+                    else:
+                        if cursor_pos:
+                            monitor = ScreenCapture.get_monitor_for_point(cursor_pos[0], cursor_pos[1])
+                        else:
+                            cx, cy = WindowHelper.get_cursor_position()
+                            monitor = ScreenCapture.get_monitor_for_point(cx, cy)
+
+                    sct_img = sct.grab(monitor)
+                    img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
 
                 # Optimize and encode to JPEG Base64
                 buffer = io.BytesIO()
@@ -111,7 +189,7 @@ class SelectionCapture:
     _keyboard_controller = keyboard.Controller()
 
     @classmethod
-    def get_selected_text(cls, timeout_ms: int = 150) -> str:
+    def get_selected_text(cls, timeout_ms: int = 250) -> str:
         """Simulates Ctrl+C and retrieves highlighted text."""
         settings = get_settings()
         original_clip = ""
@@ -127,8 +205,12 @@ class SelectionCapture:
         except Exception:
             pass
 
-        # Trigger simulated Ctrl+C
+        # Trigger simulated Ctrl+C, ensuring any physical Alt key is released first
         try:
+            cls._keyboard_controller.release(keyboard.Key.alt)
+            cls._keyboard_controller.release(keyboard.Key.alt_l)
+            cls._keyboard_controller.release(keyboard.Key.alt_r)
+            time.sleep(0.02)
             with cls._keyboard_controller.pressed(keyboard.Key.ctrl):
                 cls._keyboard_controller.press("c")
                 cls._keyboard_controller.release("c")
@@ -169,16 +251,23 @@ class GlobalCaptureListener:
         on_hotkey_triggered: Callable[[], None],
         on_selection_captured: Callable[[CapturePayload], None],
         on_preselected_hotkey: Optional[Callable[[CapturePayload], None]] = None,
+        is_overlay_open_fn: Optional[Callable[[], bool]] = None,
     ):
         self.on_hotkey_triggered = on_hotkey_triggered
         self.on_selection_captured = on_selection_captured
         self.on_preselected_hotkey = on_preselected_hotkey
+        self.is_overlay_open_fn = is_overlay_open_fn
         self.is_buddy_active = False
         self._hotkey_listener: Optional[keyboard.GlobalHotKeys] = None
         self._mouse_listener: Optional[mouse.Listener] = None
         self._mouse_pressed = False
         self._press_pos = (0, 0)
         self._press_time = 0.0
+        
+        # Debounce and spam-prevention state
+        self._debounce_lock = threading.Lock()
+        self._last_captured_text = ""
+        self._last_capture_time = 0.0
 
     def start(self) -> None:
         """Starts global hotkey and mouse listeners."""
@@ -198,33 +287,45 @@ class GlobalCaptureListener:
             except Exception as e2:
                 print(f"[Glance] Fallback hotkey failed: {e2}")
 
-        self._mouse_listener = mouse.Listener(
-            on_click=self._on_mouse_click
-        )
-        self._mouse_listener.start()
+        try:
+            self._mouse_listener = mouse.Listener(
+                on_click=self._on_mouse_click
+            )
+            self._mouse_listener.start()
+        except Exception as me:
+            print(f"[Glance] Failed to start mouse listener: {me}")
 
     def stop(self) -> None:
         """Stops background listeners."""
         if self._hotkey_listener:
-            self._hotkey_listener.stop()
+            try:
+                self._hotkey_listener.stop()
+            except Exception:
+                pass
         if self._mouse_listener:
-            self._mouse_listener.stop()
+            try:
+                self._mouse_listener.stop()
+            except Exception:
+                pass
 
     def set_buddy_active(self, active: bool) -> None:
-        """Sets whether the cursor buddy is currently listening for selections."""
+        """Sets whether the cursor companion is actively listening for mouse text selections."""
         self.is_buddy_active = active
 
     def _on_hotkey(self) -> None:
-        """Called when global hotkey is pressed."""
-        def _check_hotkey():
-            time.sleep(0.04)
-            selected = SelectionCapture.get_selected_text(timeout_ms=100)
-            cx, cy = WindowHelper.get_cursor_position()
-            title, rect = WindowHelper.get_foreground_window_info()
+        """Called when global hotkey is pressed: captures screen context and highlighted text."""
+        if self.is_overlay_open_fn and self.is_overlay_open_fn():
+            # If overlay is already open, pressing hotkey again does nothing
+            return
 
-            # If text was already highlighted when pressing hotkey
-            if selected and self.on_preselected_hotkey:
+        def _check_hotkey():
+            try:
+                time.sleep(0.08)
+                selected = SelectionCapture.get_selected_text(timeout_ms=250)
+                cx, cy = WindowHelper.get_cursor_position()
+                title, rect = WindowHelper.get_foreground_window_info()
                 pil_img, b64_img = ScreenCapture.capture_region(rect)
+
                 payload = CapturePayload(
                     selected_text=selected,
                     window_title=title,
@@ -234,56 +335,85 @@ class GlobalCaptureListener:
                     cursor_y=cy,
                     window_rect=rect,
                 )
-                self.on_preselected_hotkey(payload)
-            else:
-                # Toggle buddy state
-                if self.on_hotkey_triggered:
-                    self.on_hotkey_triggered()
+
+                # Keep listener active so user can subsequently highlight text on screen
+                self.set_buddy_active(True)
+
+                if selected:
+                    if self.on_preselected_hotkey:
+                        self.on_preselected_hotkey(payload)
+                    elif self.on_hotkey_triggered:
+                        self.on_hotkey_triggered()
+                else:
+                    if self.on_hotkey_triggered:
+                        self.on_hotkey_triggered()
+            except Exception as e:
+                print(f"[Glance] Hotkey worker error: {e}")
 
         threading.Thread(target=_check_hotkey, daemon=True).start()
 
     def _on_mouse_click(self, x: int, y: int, button: mouse.Button, pressed: bool) -> None:
-        """Monitors mouse release when buddy is active to automatically capture highlighted text."""
-        if button != mouse.Button.left:
-            return
-
-        if pressed:
-            self._mouse_pressed = True
-            self._press_pos = (x, y)
-            self._press_time = time.time()
-        else:
-            if self._mouse_pressed:
-                self._mouse_pressed = False
-                dist_sq = (x - self._press_pos[0]) ** 2 + (y - self._press_pos[1]) ** 2
-                
-                # If buddy is awakened, check if user highlighted text (dragged > 8px or double clicked)
-                if self.is_buddy_active and (dist_sq > 64 or (time.time() - self._press_time) > 0.15):
-                    self._check_and_trigger_auto_capture(x, y)
-
-    def _check_and_trigger_auto_capture(self, cx: int, cy: int) -> None:
-        """Checks if text was selected, and automatically triggers explanation popup."""
-        def _worker():
-            time.sleep(0.05)  # Wait for OS selection to settle
-            selected = SelectionCapture.get_selected_text(timeout_ms=120)
-            
-            # Only trigger popup if user actually highlighted non-empty text!
-            if not selected:
+        """Monitors mouse release when companion is active to automatically capture highlighted text."""
+        try:
+            if button != mouse.Button.left:
                 return
 
-            title, rect = WindowHelper.get_foreground_window_info()
-            pil_img, b64_img = ScreenCapture.capture_region(rect)
+            if pressed:
+                self._mouse_pressed = True
+                self._press_pos = (x, y)
+                self._press_time = time.time()
+            else:
+                if self._mouse_pressed:
+                    self._mouse_pressed = False
+                    dist_sq = (x - self._press_pos[0]) ** 2 + (y - self._press_pos[1]) ** 2
+                    
+                    # If companion is active, check if user highlighted text (dragged > 8px or double clicked)
+                    if self.is_buddy_active and (dist_sq > 64 or (time.time() - self._press_time) > 0.15):
+                        self._check_and_trigger_auto_capture(x, y)
+        except Exception as e:
+            # Catch all exceptions to prevent hook thread abortion
+            pass
 
-            payload = CapturePayload(
-                selected_text=selected,
-                window_title=title,
-                screenshot_image=pil_img,
-                screenshot_b64=b64_img,
-                cursor_x=cx,
-                cursor_y=cy,
-                window_rect=rect,
-            )
-            if self.on_selection_captured:
-                self.on_selection_captured(payload)
+    def _check_and_trigger_auto_capture(self, cx: int, cy: int) -> None:
+        """Checks if text was selected, debounces rapid selections, and triggers explanation."""
+        def _worker():
+            try:
+                time.sleep(0.12)  # Wait for OS selection to settle
+                selected = SelectionCapture.get_selected_text(timeout_ms=180)
+                
+                # Only trigger if user actually highlighted non-empty text (at least 2 chars)
+                if not selected or len(selected.strip()) < 2:
+                    return
+
+                clean_text = selected.strip()
+                now = time.time()
+                with self._debounce_lock:
+                    # Prevent accidental rapid spam:
+                    # 1. Ignore if identical to last captured text within 1.5 seconds
+                    if clean_text == self._last_captured_text and (now - self._last_capture_time) < 1.5:
+                        return
+                    # 2. Debounce window: at least 0.45s between successive API captures
+                    if (now - self._last_capture_time) < 0.45:
+                        return
+                    self._last_captured_text = clean_text
+                    self._last_capture_time = now
+
+                title, rect = WindowHelper.get_foreground_window_info()
+                pil_img, b64_img = ScreenCapture.capture_region(rect)
+
+                payload = CapturePayload(
+                    selected_text=clean_text,
+                    window_title=title,
+                    screenshot_image=pil_img,
+                    screenshot_b64=b64_img,
+                    cursor_x=cx,
+                    cursor_y=cy,
+                    window_rect=rect,
+                )
+                if self.on_selection_captured:
+                    self.on_selection_captured(payload)
+            except Exception as e:
+                print(f"[Glance] Auto-capture worker error: {e}")
 
         threading.Thread(target=_worker, daemon=True).start()
 

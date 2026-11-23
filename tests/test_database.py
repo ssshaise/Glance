@@ -34,6 +34,10 @@ def test_save_and_retrieve_session():
     search_res = db.get_sessions(query="Attention")
     assert any(s["id"] == sess_id for s in search_res)
 
+    # Semantic Vector Search
+    semantic_res = db.search_semantic("neural network transformer attention mechanism", limit=5)
+    assert any(s["session_id"] == sess_id for s in semantic_res)
+
     # Clean up
     db.delete_session(sess_id)
     assert db.get_session(sess_id) is None

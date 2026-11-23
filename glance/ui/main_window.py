@@ -60,7 +60,7 @@ class GlanceMainWindow(QMainWindow):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Glance — Context-Aware AI Cursor Companion")
+        self.setWindowTitle("Glance — Context-Aware AI Assistant")
         self.resize(960, 680)
         self.setStyleSheet(MAIN_STYLESHEET)
         self._test_worker: Optional[ConnectionTestWorker] = None
@@ -80,12 +80,12 @@ class GlanceMainWindow(QMainWindow):
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
         lbl_app_name = QLabel("✦ Glance AI Dashboard")
-        lbl_app_name.setStyleSheet("color: #f8fafc; font-size: 20px; font-weight: 800; letter-spacing: 0.5px;")
+        lbl_app_name.setStyleSheet("color: #1c1917; font-family: 'Georgia', serif; font-size: 24px; font-weight: bold; text-transform: uppercase; border-bottom: 2px solid #c2410c; padding-bottom: 4px;")
         title_box.addWidget(lbl_app_name)
 
         settings = get_settings()
-        lbl_subtitle = QLabel(f"AI cursor companion • Global Hotkey: {settings.hotkey.upper()}")
-        lbl_subtitle.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        lbl_subtitle = QLabel(f"AI assistant • Global Hotkey: {settings.hotkey.upper()}")
+        lbl_subtitle.setStyleSheet("color: #44403c; font-size: 12px; font-family: 'Helvetica Neue', sans-serif; text-transform: uppercase; letter-spacing: 1px;")
         title_box.addWidget(lbl_subtitle)
         top_bar.addLayout(title_box)
 
@@ -94,13 +94,15 @@ class GlanceMainWindow(QMainWindow):
         # Status Indicator Pill
         self.status_pill = QLabel("🟢 Background Listener Active")
         self.status_pill.setStyleSheet("""
-            background: #142820;
-            color: #10b981;
+            background: #ffffff;
+            color: #15803d;
+            font-family: 'Helvetica Neue', sans-serif;
             font-size: 11px;
-            font-weight: 600;
+            font-weight: bold;
+            text-transform: uppercase;
             padding: 6px 14px;
-            border-radius: 12px;
-            border: 1px solid #059669;
+            border-radius: 0px;
+            border: 1px solid #1c1917;
         """)
         top_bar.addWidget(self.status_pill)
 
@@ -158,12 +160,12 @@ class GlanceMainWindow(QMainWindow):
 
         # Detail Viewer Pane
         self.detail_card = QWidget()
-        self.detail_card.setStyleSheet("background: #12141c; border-radius: 10px; border: 1px solid rgba(255,255,255,0.06);")
+        self.detail_card.setStyleSheet("background: #ffffff; border-radius: 0px; border: 1px solid #1c1917;")
         detail_layout = QVBoxLayout(self.detail_card)
         detail_layout.setContentsMargins(16, 16, 16, 16)
 
         self.lbl_detail_title = QLabel("Select a session on the left to view details")
-        self.lbl_detail_title.setStyleSheet("color: #a78bfa; font-weight: 700; font-size: 14px;")
+        self.lbl_detail_title.setStyleSheet("color: #1c1917; font-weight: bold; font-family: 'Helvetica Neue', sans-serif; font-size: 13px; text-transform: uppercase; border-bottom: 1px solid #1c1917; padding-bottom: 8px;")
         detail_layout.addWidget(self.lbl_detail_title)
 
         self.detail_browser = QTextBrowser()
@@ -205,14 +207,14 @@ class GlanceMainWindow(QMainWindow):
         card.setCursor(Qt.PointingHandCursor)
         card.setStyleSheet("""
             QFrame {
-                background: #1a1c28;
-                border: 1px solid rgba(255, 255, 255, 0.08);
-                border-radius: 8px;
+                background: #ffffff;
+                border: 1px solid #1c1917;
+                border-radius: 0px;
                 padding: 10px;
             }
             QFrame:hover {
-                background: #242738;
-                border: 1px solid #7c3aed;
+                background: #f4f1ea;
+                border: 1px solid #c2410c;
             }
         """)
         layout = QVBoxLayout(card)
@@ -223,26 +225,26 @@ class GlanceMainWindow(QMainWindow):
         top_row = QHBoxLayout()
         w_title = sess.get("window_title", "Desktop") or "Desktop"
         lbl_w = QLabel(w_title[:24] + "..." if len(w_title) > 24 else w_title)
-        lbl_w.setStyleSheet("color: #cbd5e1; font-weight: 600; font-size: 11px;")
+        lbl_w.setStyleSheet("color: #1c1917; font-weight: bold; font-family: 'Georgia', serif; font-size: 14px;")
         top_row.addWidget(lbl_w)
         top_row.addStretch()
 
         cat = sess.get("classification", "prose") or "prose"
         lbl_cat = QLabel(cat.upper())
-        lbl_cat.setStyleSheet("background: #1e2130; color: #38bdf8; font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 4px;")
+        lbl_cat.setStyleSheet("background: #1c1917; color: #ffffff; font-family: 'Helvetica Neue', sans-serif; font-size: 9px; font-weight: bold; text-transform: uppercase; padding: 2px 6px; border-radius: 0px;")
         top_row.addWidget(lbl_cat)
         layout.addLayout(top_row)
 
         # Selected text snippet preview
         snippet = sess.get("selected_text", "")
         lbl_snip = QLabel(snippet[:60] + "..." if len(snippet) > 60 else snippet)
-        lbl_snip.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lbl_snip.setStyleSheet("color: #44403c; font-family: 'Georgia', serif; font-size: 12px; font-style: italic;")
         layout.addWidget(lbl_snip)
 
         # Timestamp
         dt = datetime.datetime.fromtimestamp(sess.get("created_at", 0)).strftime("%b %d, %H:%M")
         lbl_time = QLabel(dt)
-        lbl_time.setStyleSheet("color: #64748b; font-size: 10px;")
+        lbl_time.setStyleSheet("color: #78716c; font-family: 'Helvetica Neue', sans-serif; font-size: 10px; text-transform: uppercase;")
         layout.addWidget(lbl_time)
 
         # Mouse click loads detail
@@ -341,7 +343,7 @@ class GlanceMainWindow(QMainWindow):
         test_row.addWidget(self.btn_test)
 
         self.lbl_test_result = QLabel("")
-        self.lbl_test_result.setStyleSheet("font-size: 11px; font-weight: 600;")
+        self.lbl_test_result.setStyleSheet("font-family: 'Helvetica Neue', sans-serif; font-size: 11px; font-weight: bold; text-transform: uppercase;")
         test_row.addWidget(self.lbl_test_result)
         test_row.addStretch()
         s2_layout.addLayout(test_row)
@@ -393,10 +395,10 @@ class GlanceMainWindow(QMainWindow):
         box = QFrame()
         box.setStyleSheet("""
             QFrame {
-                background: #161822;
-                border: 1px solid rgba(255, 255, 255, 0.08);
-                border-radius: 10px;
-                padding: 12px;
+                background: #ffffff;
+                border: 1px solid #1c1917;
+                border-radius: 0px;
+                padding: 16px;
             }
         """)
         return box
@@ -426,7 +428,7 @@ class GlanceMainWindow(QMainWindow):
 
         self.btn_test.setEnabled(False)
         self.lbl_test_result.setText("⏳ Testing connection...")
-        self.lbl_test_result.setStyleSheet("color: #38bdf8; font-size: 11px;")
+        self.lbl_test_result.setStyleSheet("color: #c2410c; font-family: 'Helvetica Neue', sans-serif; font-size: 11px; font-weight: bold; text-transform: uppercase;")
 
         api_key = ""
         model = ""
@@ -460,10 +462,10 @@ class GlanceMainWindow(QMainWindow):
         self.btn_test.setEnabled(True)
         if success:
             self.lbl_test_result.setText(f"✅ {message}")
-            self.lbl_test_result.setStyleSheet("color: #10b981; font-size: 11px; font-weight: 600;")
+            self.lbl_test_result.setStyleSheet("color: #15803d; font-family: 'Helvetica Neue', sans-serif; font-size: 11px; font-weight: bold; text-transform: uppercase;")
         else:
             self.lbl_test_result.setText(f"❌ {message}")
-            self.lbl_test_result.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 600;")
+            self.lbl_test_result.setStyleSheet("color: #b91c1c; font-family: 'Helvetica Neue', sans-serif; font-size: 11px; font-weight: bold; text-transform: uppercase;")
 
     def _save_settings(self) -> None:
         mgr = get_settings_manager()
@@ -500,18 +502,18 @@ class GlanceMainWindow(QMainWindow):
         layout.setContentsMargins(20, 20, 20, 20)
 
         guide_html = """
-        <div style="color: #e2e8f0; line-height: 1.7; font-size: 13px;">
-            <h2 style="color: #a78bfa;">✦ How to use Glance AI Companion</h2>
+        <div style="color: #1c1917; font-family: 'Georgia', serif; line-height: 1.7; font-size: 14px;">
+            <h2 style="color: #1c1917; font-family: 'Helvetica Neue', sans-serif; text-transform: uppercase; border-bottom: 2px solid #c2410c; padding-bottom: 4px;">✦ How to use Glance AI</h2>
             
-            <h3 style="color: #38bdf8;">1. Activation</h3>
+            <h3 style="color: #c2410c; font-family: 'Helvetica Neue', sans-serif; text-transform: uppercase;">1. Activation</h3>
             <p>Press <code>Alt+G</code> anywhere on Windows (in a PDF viewer, IDE, browser, Word document, etc.).</p>
-            <p>A floating glowing buddy mascot will appear next to your mouse cursor indicating Glance is listening.</p>
+            <p>Glance will open a spotlight overlay ready to explain highlighted text.</p>
             
-            <h3 style="color: #38bdf8;">2. Highlight & Explain</h3>
+            <h3 style="color: #c2410c; font-family: 'Helvetica Neue', sans-serif; text-transform: uppercase;">2. Highlight & Explain</h3>
             <p>Simply click and drag to highlight any phrase, code snippet, formula, or paragraph.</p>
             <p>Glance will instantly capture the highlighted text along with the surrounding page context and open the explanation overlay.</p>
             
-            <h3 style="color: #38bdf8;">3. Explanation Modes</h3>
+            <h3 style="color: #c2410c; font-family: 'Helvetica Neue', sans-serif; text-transform: uppercase;">3. Explanation Modes</h3>
             <ul>
                 <li><strong>🧒 ELI5</strong>: Intuitive real-world analogies without heavy jargon.</li>
                 <li><strong>🔬 Deep Dive</strong>: Technical rigor, architectural trade-offs, and theory.</li>
@@ -520,12 +522,12 @@ class GlanceMainWindow(QMainWindow):
                 <li><strong>📝 Summary</strong>: Dense bulleted takeaways.</li>
             </ul>
 
-            <h3 style="color: #38bdf8;">4. Interactive Follow-ups & TTS</h3>
+            <h3 style="color: #c2410c; font-family: 'Helvetica Neue', sans-serif; text-transform: uppercase;">4. Interactive Follow-ups & TTS</h3>
             <p>Type any follow-up question in the chat input bar to dig deeper, or click the 🔊 button to hear the explanation read aloud.</p>
         </div>
         """
         browser = QTextBrowser()
         browser.setHtml(guide_html)
-        browser.setStyleSheet("background: #161822; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08); padding: 14px;")
+        browser.setStyleSheet("background: #ffffff; border-radius: 0px; border: 1px solid #1c1917; padding: 20px;")
         layout.addWidget(browser)
         return tab

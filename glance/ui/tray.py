@@ -52,7 +52,7 @@ class GlanceTrayIcon(QSystemTrayIcon):
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.setIcon(create_default_tray_icon())
-        self.setToolTip("✦ Glance — AI Cursor Companion")
+        self.setToolTip("✦ Glance — Context-Aware AI Spotlight")
         self._init_menu()
         self.activated.connect(self._on_tray_activated)
 
@@ -86,7 +86,7 @@ class GlanceTrayIcon(QSystemTrayIcon):
         # Toggle Action
         settings = get_settings()
         hotkey_str = settings.hotkey.upper()
-        self.action_toggle = QAction(f"✦ Companion Active ({hotkey_str})", self)
+        self.action_toggle = QAction(f"✦ Active Listening ({hotkey_str})", self)
         self.action_toggle.setCheckable(True)
         self.action_toggle.setChecked(False)
         self.action_toggle.triggered.connect(self.toggle_companion_signal.emit)
@@ -122,9 +122,9 @@ class GlanceTrayIcon(QSystemTrayIcon):
         """Updates the checkmark state in the tray menu."""
         self.action_toggle.setChecked(active)
         if active:
-            self.setToolTip("✦ Glance — Companion Awakened (Hovering)")
+            self.setToolTip("✦ Glance — Active (Highlight text or press Alt+G)")
         else:
-            self.setToolTip("✦ Glance — Companion Sleeping (Press Alt+G)")
+            self.setToolTip("✦ Glance — Ready (Press Alt+G)")
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger):
