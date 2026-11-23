@@ -1,10 +1,10 @@
-# ✦ Glance — Live Context-Aware AI Cursor Companion (Inspired by HeyClicky)
+# Glance — Live Context-Aware AI Cursor Companion
 
-**Glance** is a live, context-aware AI desktop companion inspired by [HeyClicky](https://github.com/farzaa/clicky). It lives quietly in your Windows System Tray and next to your cursor. Whenever you press **`Alt+G`** or highlight text, Glance instantly captures your active screen, reads the surrounding UI/document context with native Windows OCR & multimodal vision, and explains whatever you highlighted or are looking at **in direct relation to the context of your screen**.
+**Glance** is a live, context-aware AI desktop companion. It lives quietly in your Windows System Tray and next to your cursor. Whenever you press **`Alt+G`** or highlight text, Glance instantly captures your active screen, reads the surrounding UI/document context with native Windows OCR & multimodal vision, and explains whatever you highlighted or are looking at **in direct relation to the context of your screen**.
 
 ---
 
-## 🌟 How It Works
+## How It Works
 
 1. **Instant Screen & Context Understanding (`Alt+G`)**:
    - Press **`Alt+G`** anywhere across Windows.
