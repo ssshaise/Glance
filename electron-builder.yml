@@ -30,3 +30,4 @@ publish:
   provider: github
   owner: ssshaise
   repo: Glance
+  releaseType: release
