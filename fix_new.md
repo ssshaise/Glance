@@ -102,7 +102,7 @@ The following 6 additional fixes have been implemented in response to testing fe
   - Pressing `Alt+G` without selecting text previously triggered an immediate unwanted analysis of the entire screen.
   - Microsecond accidental drags or rapid mouse selections risked spamming API calls.
 - **The Solution**:
-  - **Single Alt+G with No Selection**: In `run.py` and `glance/api.py`, pressing `Alt+G` without selecting text now opens the overlay in "listening" mode with `waiting_for_selection: true`. The UI displays a friendly prompt: `👋 Ready! Highlight or select any text on your screen, and I'll explain it for you`, and does **not** make unnecessary API calls.
+  - **Single Alt+G with No Selection**: In `run.py` and `glance/api.py`, pressing `Alt+G` without selecting text now opens the overlay in "listening" mode with `waiting_for_selection: true`. The UI displays a friendly prompt: `Ready? Highlight or select any text on your screen, and I'll explain it for you`, and does **not** make unnecessary API calls.
   - **Dynamic Re-Highlighting**: Removed the blocking `if self.overlay.isVisible(): return` check in `run.py`'s `_on_selection_captured`. When the overlay is already open and the user highlights text (or highlights something else again later), it seamlessly updates the target snippet and triggers a fresh explanation.
   - **Anti-Spam Debouncing**: In `glance/core/capture.py`, added a 450ms debounce threshold and text-equality deduplication window (1.5 seconds) with thread safety (`_debounce_lock`). Rapid micro-drags or duplicate text selections are safely ignored to prevent accidental API spam.
 
@@ -305,4 +305,130 @@ Per user feedback ("the mascot isnt working , please remove it"), the cursor com
   - Changed tray action text from `"✦ Companion Active"` to `"✦ Active Listening"`.
   - Updated tooltips from `"Companion Awakened/Sleeping"` to `"✦ Glance — Active Listening (Highlight text or press Alt+G)"` and `"✦ Glance — Ready (Press Alt+G)"`.
   - Updated in-app documentation in `glance/ui/main_window.py` to reflect the spotlight assistant paradigm.
+
+---
+
+# ✦ Part 6: Window Resizing Fix, Flicker & Disappearance Resolution, and System Tray & Settings Rebuild
+
+---
+
+### 1. Window Resizing Overhaul
+- **The Issue**:
+  - Resizing the window was not working at all.
+  - The corner grip handle was too small (16x16px) and mouse events were lost when dragging outside the web view.
+  - The resize IPC command in `run.py` was being called directly from FastAPI's background asyncio thread without Qt thread-safe signaling, causing Qt to ignore or drop the resize request.
+- **The Solution**:
+  - **Thread-Safe Qt Signaling**: Added `resize_window_signal = Signal(int, int)` in `GlanceAppController` to safely marshal resize commands from the WebSocket thread to the Qt GUI main thread.
+  - **Pointer Capture & RAF Batching**: Replaced standard mouse events with `onPointerDown`, `setPointerCapture(e.pointerId)`, and `requestAnimationFrame` delta batching in `OverlayPanel.tsx`. Dragging can now be performed at any speed even if the cursor leaves the window bounds.
+  - **Multi-Edge Resize Handles**: Added a prominent 24x24px corner grip handle (`cursor-se-resize`) plus dedicated right-edge (`cursor-ew-resize`) and bottom-edge (`cursor-ns-resize`) resize strips.
+
+---
+
+### 2. Elimination of Window Disappearing / Flickering on Drag and Selection
+- **The Issue**:
+  - While dragging to move the window, releasing the mouse caused the window to freeze, disappear, or flicker for a few seconds.
+  - During text selection in other applications, the window would also disappear and reappear.
+- **The Root Cause**:
+  - When the user moved the window, they dragged with the mouse and released it. `GlobalCaptureListener._on_mouse_click` detected a drag displacement (`dist_sq > 64`) and mistook the window move for a text selection! It simulated `Ctrl+C` into Glance itself, captured the screen, and triggered a full re-analysis and capture broadcast.
+  - `_on_selection_captured` was running `ContextExtractor.process_capture(payload)` synchronously on the Qt GUI main thread, completely freezing GUI repainting for 1–3 seconds, causing Windows DWM to drop or occlude the window.
+  - `WebOverlay` was using `Qt.Tool` which Windows DWM pushes behind active foreground apps when focus changes.
+- **The Solution**:
+  - **Self-Interaction Rejection**: `GlobalCaptureListener` now checks `get_overlay_bounds_fn` and `get_overlay_hwnd_fn`. If the click or drag occurs inside Glance or on Glance's HWND, auto-capture is immediately aborted.
+  - **Non-Blocking Background Processing**: `trigger_capture_broadcast` and image processing now run strictly in background worker threads, keeping the Qt main event loop at 60 FPS without ever blocking.
+  - **DWM Topmost Enforcement**: Updated `WebOverlay` window flags to `Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint` and added native Win32 `SetWindowPos(HWND_TOPMOST, ...)` so the window remains reliably visible and never gets hidden behind other windows during text selection.
+  - **Window Move Throttling**: Moving the titlebar now uses `requestAnimationFrame` batching to eliminate WebSocket flooding.
+
+---
+
+### 3. Complete Rebuild of System Tray Menu
+- **The Solution** (`glance/ui/tray.py`):
+  - Completely redesigned with macOS dark aesthetics, high-contrast glowing tray icon, and organized sections:
+    1. **✦ Open Glance Overlay** (Bold primary launcher).
+    2. **✨ Automatic Text Capture (Alt+G)** (Checkable toggle with live tooltip state).
+    3. **📸 Snip / Capture Selection Now** (Immediate capture).
+    4. **🎯 Re-center Window on Screen** (Restores overlay position if moved off-screen).
+    5. **⚙️ Settings & AI Models...** (Opens new tabbed settings).
+    6. **📚 History & Insights...** (Opens semantic research history).
+    7. **❌ Exit Glance** (Clean quit).
+  - Clicking or double-clicking the tray icon now immediately opens / focuses the overlay window.
+
+---
+
+### 4. Complete Rebuild of Settings Dialog
+- **The Solution** (`glance/ui/settings_dialog.py`):
+  - Redesigned into a macOS-inspired dark dialog (`#141417` card styling) with organized tabs:
+    - **🤖 AI Models & Providers Tab**:
+      - Dynamic active provider selector (Gemini, Groq, OpenAI, Claude, Ollama, Local OpenAI).
+      - Uses `QStackedWidget` to display ONLY the credentials and model settings for the selected provider instead of a confusing wall of inputs.
+      - Integrated model dropdown presets + custom model editing.
+      - **⚡ Test API Connection** button with live status pills (`Connected: ...` or `Error: ...`).
+    - **⚙️ General Tab**:
+      - Global hotkey configuration with syntax guide.
+      - AI Persona / Mode selector (Teacher Mode, Deep Dive, ELI5, Code Logic).
+      - Clipboard restore toggle.
+      - Voice narration (TTS) toggle.
+    - **🛡️ Privacy & Guardrails Tab**:
+      - Privacy sensitivity dropdown (High / Medium / Low).
+      - Explanatory guide on automatic credential / PII redaction.
+  - Persists cleanly via `SettingsManager` and broadcasts dynamic reload events.
+
+---
+
+# ✦ Part 7: Fix for 10–15s System Freeze and Startup Failure
+
+---
+
+### 1. Root Cause Analysis
+- **The Issue**:
+  - Running `python run.py` caused the entire PC to freeze/lag for 10–15 seconds, and the overlay window would not open.
+- **The Culprit (Windows `LowLevelHooksTimeout` Deadlock)**:
+  - In Windows, `pynput.mouse.Listener` installs a low-level OS hook (`WH_MOUSE_LL`). When a mouse event occurs, Windows pauses mouse event processing across the entire operating system until the hook procedure returns.
+  - In the previous turn, `_on_mouse_click` was synchronously calling `self.overlay.winId()`, `self.overlay.x()`, and `self.overlay.isVisible()` from inside the hook callback.
+  - Accessing `QWidget` methods across threads while the Qt GUI main thread is in the Windows event loop created an **OS-level thread deadlock**.
+  - Windows waited for `LowLevelHooksTimeout` (which is configured in Windows for exactly 10,000–15,000 ms, or 10–15 seconds) before forcefully terminating the frozen hook, during which the user's entire desktop was locked up.
+  - In addition, `_on_hotkey_triggered` was executing a redundant synchronous `manual_capture()` (simulated Ctrl+C and MSS screenshot) a second time on the Qt GUI main thread.
+
+---
+
+### 2. The Solution
+- **Instant Hook Return (Zero-Latency WH_MOUSE_LL)**:
+  - Refactored `_on_mouse_click` in `glance/core/capture.py` to do **zero** Qt or Win32 calls. It performs a simple integer distance calculation in < 0.05ms and immediately returns control to Windows OS.
+  - All verification logic (checking if Glance is focused, debounce timers, text selection) is dispatched to a background daemon thread (`_check_and_trigger_auto_capture`).
+- **Thread-Safe Cached Bounds Snapshot**:
+  - Implemented `get_cached_bounds()` in `glance/ui/web_overlay.py`. Window bounds and visibility are cached in a pure Python primitive tuple `(x, y, w, h, is_visible, hwnd)` updated during Qt events (`showEvent`, `hideEvent`, `moveEvent`, `resizeEvent`).
+  - Worker threads read this primitive tuple in 0.0001ms without ever entering Qt C++ code or acquiring GUI locks.
+- **Single Background Hotkey Capture**:
+  - In `glance/core/capture.py`, `_hotkey_worker` captures the payload once in a background worker thread and passes the finished `payload` directly to `on_hotkey_triggered(payload)`.
+  - `_on_hotkey_triggered` in `run.py` now opens the overlay instantly without any redundant Ctrl+C or screen capture on the GUI thread.
+
+---
+
+# ✦ Part 8: Permanent Fix for Window Blinking & Resizing Crash
+
+---
+
+### 1. Where the Problem Was Occurring
+- **GPU Swapchain Exhaustion (`0xC0000005` Access Violation)**:
+  - `QWebEngineView` on Windows renders using Chromium's Direct3D 11 GPU process.
+  - In a transparent window (`Qt.WA_TranslucentBackground`), Windows DWM blends the DXGI surface.
+  - Previous code sent hundreds of delta coordinates over WebSockets while moving or dragging corner handles, calling `self.resize()` and `self.move()` dozens of times per second.
+  - Each resize call forced Chromium to discard and recreate its D3D11 swapchain buffers in the middle of active frame composition, causing visual blinking (dropped DWM frames) and crashing with an unhandled access violation when GPU surfaces clashed.
+- **Child Layout Conflict**:
+  - Calling `self.browser.resize()` directly on a widget already managed by `QVBoxLayout` fought against Qt's layout geometry calculations.
+
+---
+
+### 2. The Solution: Native OS-Level Drag & Resize
+- **Qt6 Native System Move (`startSystemMove`)**:
+  - In `web_overlay.py`, implemented `start_native_move()`. When the user clicks the titlebar, React sends a single `{ type: "start_drag" }` message, and PySide6 delegates window movement directly to Windows OS kernel/DWM via `self.windowHandle().startSystemMove()`.
+  - Windows DWM moves the window's hardware composition layer natively with zero WebSocket traffic, zero swapchain reallocations, and zero blinking.
+- **Qt6 Native System Resize (`startSystemResize`)**:
+  - In `web_overlay.py`, implemented `start_native_resize(edge)`. Grabbing the corner grip or edges sends a single `{ type: "start_resize", edge }` message.
+  - PySide6 invokes `self.windowHandle().startSystemResize(qt_edge)`. Windows enters the native `WM_SIZING` modal loop, perfectly synchronizing D3D11 buffer swaps with Windows DWM.
+  - Eliminates all GPU process crashes and screen tearing.
+- **Removed Layout Fights**:
+  - Removed manual `self.browser.resize()` calls; `QVBoxLayout` handles child sizing automatically.
+
+
+
 

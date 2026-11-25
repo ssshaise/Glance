@@ -1,0 +1,43 @@
+name: Production Release Pipeline
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install uv Package Manager
+        run: curl -sSf https://astral.sh/uv/install.ps1 | iex
+
+      - name: Build Python Sidecar Executable (--onedir)
+        run: |
+          cd backend
+          python -m uv sync
+          python -m pyinstaller glance_backend.spec --noconfirm
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Frontend Dependencies
+        run: npm ci
+
+      - name: Build Electron Application
+        run: npm run build
+
+      - name: Package & Sign NSIS Installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --x64 --publish always
