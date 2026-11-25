@@ -69,9 +69,9 @@ class GlanceSettings(BaseModel):
     auto_dismiss_seconds: int = Field(default=0)  # 0 means stay open until closed
     restore_clipboard: bool = Field(default=True)
 
-    # Supabase Cloud Auth & BYOK Onboarding
-    supabase_url: str = Field(default="")
-    supabase_anon_key: str = Field(default="")
+    # Supabase Cloud Auth & BYOK Onboarding (public client URL & publishable key)
+    supabase_url: str = Field(default="https://zesskhjnwiwieivbafdm.supabase.co")
+    supabase_anon_key: str = Field(default="sb_publishable_gFWv4ral9g3Kyfi59FjLPw_eZH_Xsin")
     supabase_access_token: str = Field(default="")
     supabase_refresh_token: str = Field(default="")
     supabase_user_json: str = Field(default="")
