@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Literal, Optional, Dict, Any
+from typing import Literal, Optional, Dict, Any, List
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
@@ -76,6 +76,7 @@ class GlanceSettings(BaseModel):
     supabase_refresh_token: str = Field(default="")
     supabase_user_json: str = Field(default="")
     onboarding_completed: bool = Field(default=False)
+    onboarded_users: List[str] = Field(default_factory=list)
 
 
 class SettingsManager:
@@ -106,17 +107,28 @@ class SettingsManager:
             except Exception as e:
                 print(f"[Glance] Failed to read settings from {CONFIG_FILE}: {e}")
 
-        # Fallback to environment variables if keys not in json
-        if not data.get("gemini_api_key"):
-            data["gemini_api_key"] = os.getenv("GEMINI_API_KEY", "")
-        if not data.get("openai_api_key"):
-            data["openai_api_key"] = os.getenv("OPENAI_API_KEY", "")
-        if not data.get("anthropic_api_key"):
-            data["anthropic_api_key"] = os.getenv("ANTHROPIC_API_KEY", "")
-        if not data.get("groq_api_key"):
-            data["groq_api_key"] = os.getenv("GROQ_API_KEY", "")
-        if not data.get("tavily_api_key"):
-            data["tavily_api_key"] = os.getenv("TAVILY_API_KEY", "")
+        # In packaged/Electron sidecar runtime, Electron safeStorage (DPAPI) is the sole source of API keys
+        if os.getenv("GLANCE_IPC_TOKEN"):
+            for legacy_key in (
+                "gemini_api_key",
+                "openai_api_key",
+                "anthropic_api_key",
+                "groq_api_key",
+                "tavily_api_key",
+            ):
+                data[legacy_key] = ""
+        else:
+            # Fallback to environment variables if keys not in json (CLI / standalone dev)
+            if not data.get("gemini_api_key"):
+                data["gemini_api_key"] = os.getenv("GEMINI_API_KEY", "")
+            if not data.get("openai_api_key"):
+                data["openai_api_key"] = os.getenv("OPENAI_API_KEY", "")
+            if not data.get("anthropic_api_key"):
+                data["anthropic_api_key"] = os.getenv("ANTHROPIC_API_KEY", "")
+            if not data.get("groq_api_key"):
+                data["groq_api_key"] = os.getenv("GROQ_API_KEY", "")
+            if not data.get("tavily_api_key"):
+                data["tavily_api_key"] = os.getenv("TAVILY_API_KEY", "")
         if not data.get("active_provider") and os.getenv("GLANCE_ACTIVE_PROVIDER"):
             data["active_provider"] = os.getenv("GLANCE_ACTIVE_PROVIDER")
         if not data.get("hotkey") and os.getenv("GLANCE_HOTKEY"):
@@ -132,40 +144,80 @@ class SettingsManager:
             print(f"[Glance] Invalid settings schema, falling back to defaults: {e}")
             return GlanceSettings()
 
+    def get_active_user_id(self) -> str:
+        """Extracts the active Supabase user UUID if signed in."""
+        raw = self.settings.supabase_user_json
+        if not raw:
+            return ""
+        try:
+            parsed = json.loads(raw)
+            return str(parsed.get("id") or "") if isinstance(parsed, dict) else ""
+        except Exception:
+            return ""
+
+    def mark_user_onboarded(self, user_id: Optional[str] = None) -> None:
+        """Marks onboarding complete for the specified (or active) user."""
+        uid = user_id if user_id is not None else self.get_active_user_id()
+        users = list(self.settings.onboarded_users or [])
+        if uid and uid not in users:
+            users.append(uid)
+            self.update(onboarded_users=users, onboarding_completed=True)
+        elif not uid:
+            self.update(onboarding_completed=True)
+
     def inject_secrets(self, secrets: Dict[str, str]) -> None:
         """Injects decrypted secrets from Electron safeStorage into in-memory store."""
         for k, v in secrets.items():
-            if not v:
-                continue
+            val = v if isinstance(v, str) else ""
             k_lower = k.lower()
             if k == "GEMINI_API_KEY" or k_lower == "gemini_api_key":
-                self.settings.gemini_api_key = v
+                self.settings.gemini_api_key = val
             elif k == "OPENAI_API_KEY" or k_lower == "openai_api_key":
-                self.settings.openai_api_key = v
+                self.settings.openai_api_key = val
             elif k == "ANTHROPIC_API_KEY" or k_lower == "anthropic_api_key":
-                self.settings.anthropic_api_key = v
+                self.settings.anthropic_api_key = val
             elif k == "GROQ_API_KEY" or k_lower == "groq_api_key":
-                self.settings.groq_api_key = v
+                self.settings.groq_api_key = val
             elif k == "TAVILY_API_KEY" or k_lower == "tavily_api_key":
-                self.settings.tavily_api_key = v
+                self.settings.tavily_api_key = val
             elif k == "SUPABASE_URL" or k_lower == "supabase_url":
-                self.settings.supabase_url = v
+                if val:
+                    self.settings.supabase_url = val
             elif k == "SUPABASE_ANON_KEY" or k_lower == "supabase_anon_key":
-                self.settings.supabase_anon_key = v
+                if val:
+                    self.settings.supabase_anon_key = val
             elif k == "SUPABASE_ACCESS_TOKEN" or k_lower == "supabase_access_token":
-                self.settings.supabase_access_token = v
+                self.settings.supabase_access_token = val
             elif k == "SUPABASE_REFRESH_TOKEN" or k_lower == "supabase_refresh_token":
-                self.settings.supabase_refresh_token = v
+                self.settings.supabase_refresh_token = val
             elif k == "SUPABASE_USER_JSON" or k_lower == "supabase_user_json":
-                self.settings.supabase_user_json = v
-            self._in_memory_secrets[k] = v
+                self.settings.supabase_user_json = val
+
+            if val:
+                self._in_memory_secrets[k] = val
+            else:
+                self._in_memory_secrets.pop(k, None)
 
     def clear_auth_session(self) -> None:
-        """Clears in-memory Supabase auth tokens on logout."""
+        """Clears in-memory Supabase auth tokens and scoped AI secrets on logout."""
         self.settings.supabase_access_token = ""
         self.settings.supabase_refresh_token = ""
         self.settings.supabase_user_json = ""
-        for k in ("SUPABASE_ACCESS_TOKEN", "SUPABASE_REFRESH_TOKEN", "SUPABASE_USER_JSON"):
+        self.settings.gemini_api_key = ""
+        self.settings.openai_api_key = ""
+        self.settings.anthropic_api_key = ""
+        self.settings.groq_api_key = ""
+        self.settings.tavily_api_key = ""
+        for k in (
+            "SUPABASE_ACCESS_TOKEN",
+            "SUPABASE_REFRESH_TOKEN",
+            "SUPABASE_USER_JSON",
+            "GEMINI_API_KEY",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GROQ_API_KEY",
+            "TAVILY_API_KEY",
+        ):
             self._in_memory_secrets.pop(k, None)
 
     def save(self) -> None:
@@ -179,7 +231,7 @@ class SettingsManager:
             data["supabase_refresh_token"] = ""
             data["supabase_user_json"] = ""
             # If Electron DPAPI is managing secrets, don't write them to plaintext settings.json
-            if self._in_memory_secrets:
+            if self._in_memory_secrets or os.getenv("GLANCE_IPC_TOKEN"):
                 data["gemini_api_key"] = ""
                 data["openai_api_key"] = ""
                 data["anthropic_api_key"] = ""
@@ -201,19 +253,21 @@ class SettingsManager:
     def get_api_key(self, provider: Optional[ProviderType] = None) -> str:
         """Retrieves the API key for the specified or active provider."""
         p = provider or self.settings.active_provider
+        scoped = bool(self.get_active_user_id())
         if p == "gemini":
-            return self.settings.gemini_api_key or os.getenv("GEMINI_API_KEY", "")
+            return self.settings.gemini_api_key or ("" if scoped else os.getenv("GEMINI_API_KEY", ""))
         elif p == "openai":
-            return self.settings.openai_api_key or os.getenv("OPENAI_API_KEY", "")
+            return self.settings.openai_api_key or ("" if scoped else os.getenv("OPENAI_API_KEY", ""))
         elif p == "anthropic":
-            return self.settings.anthropic_api_key or os.getenv("ANTHROPIC_API_KEY", "")
+            return self.settings.anthropic_api_key or ("" if scoped else os.getenv("ANTHROPIC_API_KEY", ""))
         elif p == "groq":
-            return self.settings.groq_api_key or os.getenv("GROQ_API_KEY", "")
+            return self.settings.groq_api_key or ("" if scoped else os.getenv("GROQ_API_KEY", ""))
         return ""
 
     def get_tavily_key(self) -> str:
         """Retrieves Tavily Search API key."""
-        return self.settings.tavily_api_key or os.getenv("TAVILY_API_KEY", "")
+        scoped = bool(self.get_active_user_id())
+        return self.settings.tavily_api_key or ("" if scoped else os.getenv("TAVILY_API_KEY", ""))
 
 
 def get_settings() -> GlanceSettings:

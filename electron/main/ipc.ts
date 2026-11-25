@@ -125,11 +125,19 @@ export function registerIpcHandlers(): void {
         });
         if (!res.ok) {
           log.warn(`[Snip] Backend /api/snip failed with status ${res.status}`);
+          if (shouldRestoreOverlayOnCancel()) {
+            const win = getOverlayWindow();
+            if (win && !win.isDestroyed()) win.showInactive();
+          }
         }
       }
     } catch (err) {
       log.error('[Snip] Failed to process snip capture:', err);
       closeSnipWindow();
+      if (shouldRestoreOverlayOnCancel()) {
+        const win = getOverlayWindow();
+        if (win && !win.isDestroyed()) win.showInactive();
+      }
     }
   });
 
@@ -174,7 +182,12 @@ export function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('secrets:delete', async (_, key: SecretKeyName) => {
-    return await deleteSecret(key);
+    const ok = await deleteSecret(key);
+    if (ok) {
+      const config = getSidecarConfig();
+      await syncSecretsToBackend(config.port, config.token);
+    }
+    return ok;
   });
 
   ipcMain.handle('secrets:sync', async () => {
@@ -187,7 +200,14 @@ export function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('auth:clear-session', async () => {
-    return await clearStoredAuthSecrets();
+    const ok = await clearStoredAuthSecrets();
+    try {
+      const config = getSidecarConfig();
+      await syncSecretsToBackend(config.port, config.token);
+    } catch {
+      // Backend may not be ready during shutdown
+    }
+    return ok;
   });
 
   // 6. Global hotkeys & auto-launch
