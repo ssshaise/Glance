@@ -1,24 +1,29 @@
 import { Tray, Menu, app, nativeImage } from 'electron';
-import path from 'node:path';
-import { getOverlayWindow, toggleOverlayWindow } from './windows/overlayWindow';
+import log from 'electron-log';
+import { createOverlayWindow, getOverlayWindow, resolveBuildAsset, toggleOverlayWindow } from './windows/overlayWindow';
 import { openSnipWindow } from './windows/snipWindow';
+import { normalizeAccelerator } from './shortcuts';
 
 let tray: Tray | null = null;
+let currentHotkeyLabel = 'Alt+G';
 
-export function setupTray(): Tray {
-  const iconPath = path.join(__dirname, '../../build/tray-icon.png');
-  const icon = nativeImage.createFromPath(iconPath);
+function ensureOverlayAndSend(channel: string): void {
+  const win = (!getOverlayWindow() || getOverlayWindow()!.isDestroyed())
+    ? createOverlayWindow()
+    : getOverlayWindow()!;
+  win.show();
+  win.focus();
+  win.webContents.send(channel);
+}
 
-  tray = new Tray(icon.resize({ width: 16, height: 16, quality: 'best' }));
-  tray.setToolTip('Glance — AI Desktop Companion');
-
-  const contextMenu = Menu.buildFromTemplate([
+function buildTrayMenu(): Menu {
+  return Menu.buildFromTemplate([
     {
       label: 'Open Glance',
-      accelerator: 'Alt+G',
+      accelerator: currentHotkeyLabel,
       type: 'normal',
       click: () => {
-        toggleOverlayWindow();
+        toggleOverlayWindow(true);
       }
     },
     {
@@ -34,24 +39,14 @@ export function setupTray(): Tray {
       label: 'Settings',
       type: 'normal',
       click: () => {
-        const win = getOverlayWindow();
-        if (win) {
-          win.show();
-          win.focus();
-          win.webContents.send('nav:open-settings');
-        }
+        ensureOverlayAndSend('nav:open-settings');
       }
     },
     {
       label: 'History',
       type: 'normal',
       click: () => {
-        const win = getOverlayWindow();
-        if (win) {
-          win.show();
-          win.focus();
-          win.webContents.send('nav:open-history');
-        }
+        ensureOverlayAndSend('nav:open-history');
       }
     },
     { type: 'separator' },
@@ -63,12 +58,37 @@ export function setupTray(): Tray {
       }
     }
   ]);
+}
 
-  tray.setContextMenu(contextMenu);
+export function refreshTrayMenu(hotkey?: string): void {
+  if (hotkey) currentHotkeyLabel = normalizeAccelerator(hotkey);
+  if (tray && !tray.isDestroyed()) {
+    try {
+      tray.setContextMenu(buildTrayMenu());
+    } catch (err) {
+      log.warn('[Tray] Failed to build tray menu with accelerator:', err);
+    }
+  }
+}
 
+export function setupTray(initialHotkey = 'Alt+G'): Tray {
+  currentHotkeyLabel = normalizeAccelerator(initialHotkey);
+  const iconPath = resolveBuildAsset('tray-icon.png');
+  const icon = nativeImage.createFromPath(iconPath);
+
+  tray = new Tray(icon.resize({ width: 16, height: 16, quality: 'best' }));
+  tray.setToolTip('Glance — AI Desktop Companion');
+
+  // Attach click handler first so a menu accelerator error never disables tray click
   tray.on('click', () => {
-    toggleOverlayWindow();
+    toggleOverlayWindow(true);
   });
+
+  try {
+    tray.setContextMenu(buildTrayMenu());
+  } catch (err) {
+    log.warn('[Tray] Failed to attach context menu:', err);
+  }
 
   return tray;
 }

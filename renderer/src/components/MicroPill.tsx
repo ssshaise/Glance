@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Command } from 'lucide-react';
+import { GlanceLogo } from './GlanceLogo';
 
 export function MicroPill() {
   const [dragging, setDragging] = useState(false);
@@ -77,7 +77,7 @@ export function MicroPill() {
       } ${dragging ? 'cursor-grabbing opacity-90' : 'cursor-grab'}`}
       title="Click to restore Glance • Drag to move • Right-click to dismiss"
     >
-      <Command className="w-4 h-4 stroke-[1.9]" />
+      <GlanceLogo className="w-5 h-5" forceTheme={isDark ? 'dark' : 'light'} />
     </div>
   );
 }

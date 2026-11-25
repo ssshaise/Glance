@@ -8,6 +8,7 @@ import json
 import dataclasses
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Depends, HTTPException, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
 
@@ -31,6 +32,16 @@ try:
         synthesize_edge_mp3,
         synthesize_piper_wav,
     )
+    from core.auth import (
+        is_supabase_configured,
+        get_auth_session_status,
+        supabase_sign_up,
+        supabase_sign_in_password,
+        supabase_exchange_oauth,
+        supabase_send_password_reset,
+        supabase_sign_out,
+        has_ready_ai_provider,
+    )
     from config import get_settings, get_settings_manager
     from db.database import get_database
     from security import verify_bearer_token, verify_websocket_connection
@@ -48,6 +59,16 @@ except ImportError:
         resolve_voice_for_engine,
         synthesize_edge_mp3,
         synthesize_piper_wav,
+    )
+    from core.auth import (
+        is_supabase_configured,
+        get_auth_session_status,
+        supabase_sign_up,
+        supabase_sign_in_password,
+        supabase_exchange_oauth,
+        supabase_send_password_reset,
+        supabase_sign_out,
+        has_ready_ai_provider,
     )
     from config import get_settings, get_settings_manager
     from db.database import get_database
@@ -98,6 +119,11 @@ def trigger_capture_broadcast(
     override_context: str = "",
 ):
     """Processes capture and broadcasts to all active WebSocket clients."""
+    if is_supabase_configured() and not get_settings().supabase_access_token:
+        if _main_loop and _main_loop.is_running():
+            asyncio.run_coroutine_threadsafe(manager.broadcast({"type": "auth_required"}), _main_loop)
+        return
+
     if is_snip:
         selected = payload.selected_text
         page_context = override_context or ""
@@ -189,6 +215,15 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Glance Sidecar API", lifespan=lifespan)
 
+# Allow packaged Electron renderer (file:// / app:// / null) and local Vite dev server
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^(file://.*|app://.*|null|http://(localhost|127\.0\.0\.1)(:\d+)?)$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 @app.get("/health")
 async def health_endpoint():
     """Healthcheck endpoint for Electron lifecycle and supervisor watchdog."""
@@ -203,8 +238,11 @@ async def broadcast_endpoint(request: Request):
 @app.post("/api/capture", dependencies=[Depends(verify_bearer_token)])
 async def manual_capture_endpoint():
     """Triggers screen and selection capture on demand."""
+    if is_supabase_configured() and not get_settings().supabase_access_token:
+        await manager.broadcast({"type": "auth_required"})
+        return {"status": "auth_required", "has_selection": False}
     if _capture_listener:
-        payload = _capture_listener.manual_capture()
+        payload = await asyncio.to_thread(_capture_listener.manual_capture)
         waiting = not bool(payload.selected_text)
         _capture_listener.set_buddy_active(True)
         trigger_capture_broadcast(payload, waiting_for_selection=waiting)
@@ -289,6 +327,116 @@ async def sync_secrets_endpoint(request: Request):
         return {"status": "error", "message": "Expected JSON dictionary"}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+class AuthConfigureRequest(BaseModel):
+    supabase_url: str
+    supabase_anon_key: str
+
+
+class AuthSignUpRequest(BaseModel):
+    email: str
+    password: str
+    full_name: str = ""
+
+
+class AuthLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class AuthOAuthExchangeRequest(BaseModel):
+    code: str = ""
+    code_verifier: str = ""
+    access_token: str = ""
+    refresh_token: str = ""
+
+
+class AuthResetRequest(BaseModel):
+    email: str
+
+
+@app.get("/api/auth/session", dependencies=[Depends(verify_bearer_token)])
+async def auth_session_endpoint():
+    """Returns live Supabase auth status, user profile, and BYOK onboarding state."""
+    return await get_auth_session_status()
+
+
+@app.post("/api/auth/configure", dependencies=[Depends(verify_bearer_token)])
+async def auth_configure_endpoint(req: AuthConfigureRequest):
+    """Configures Supabase project URL and Anon Key in settings."""
+    url = req.supabase_url.strip().rstrip("/")
+    key = req.supabase_anon_key.strip()
+    if not url.startswith("http") or not key:
+        raise HTTPException(status_code=400, detail="Valid Supabase URL and Anon Key are required.")
+    get_settings_manager().update(supabase_url=url, supabase_anon_key=key)
+    return await get_auth_session_status()
+
+
+@app.post("/api/auth/signup", dependencies=[Depends(verify_bearer_token)])
+async def auth_signup_endpoint(req: AuthSignUpRequest):
+    """Registers a new user via Supabase Auth."""
+    try:
+        return await supabase_sign_up(req.email, req.password, req.full_name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Auth service error: {e}")
+
+
+@app.post("/api/auth/login", dependencies=[Depends(verify_bearer_token)])
+async def auth_login_endpoint(req: AuthLoginRequest):
+    """Signs in an existing user with email and password via Supabase Auth."""
+    try:
+        return await supabase_sign_in_password(req.email, req.password)
+    except ValueError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Auth service error: {e}")
+
+
+@app.post("/api/auth/oauth/exchange", dependencies=[Depends(verify_bearer_token)])
+async def auth_oauth_exchange_endpoint(req: AuthOAuthExchangeRequest):
+    """Exchanges Google OAuth PKCE code or token for a verified Supabase session."""
+    try:
+        return await supabase_exchange_oauth(
+            code=req.code,
+            code_verifier=req.code_verifier,
+            access_token=req.access_token,
+            refresh_token=req.refresh_token,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"OAuth exchange failed: {e}")
+
+
+@app.post("/api/auth/reset-password", dependencies=[Depends(verify_bearer_token)])
+async def auth_reset_password_endpoint(req: AuthResetRequest):
+    """Triggers a Supabase password reset email."""
+    try:
+        await supabase_send_password_reset(req.email)
+        return {"status": "ok"}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Reset failed: {e}")
+
+
+@app.post("/api/auth/complete-onboarding", dependencies=[Depends(verify_bearer_token)])
+async def auth_complete_onboarding_endpoint():
+    """Marks BYOK/Ollama onboarding step complete."""
+    get_settings_manager().update(onboarding_completed=True)
+    return {"status": "ok", "needs_onboarding": not has_ready_ai_provider()}
+
+
+@app.post("/api/auth/logout", dependencies=[Depends(verify_bearer_token)])
+async def auth_logout_endpoint():
+    """Logs user out, revokes token, clears in-memory session, and pauses auto-capture."""
+    await supabase_sign_out()
+    if _capture_listener:
+        _capture_listener.set_buddy_active(False)
+    return {"status": "ok"}
 
 @app.get("/api/history", dependencies=[Depends(verify_bearer_token)])
 async def get_history_endpoint(q: str = ""):
@@ -491,6 +639,12 @@ async def websocket_endpoint(websocket: WebSocket):
 
             elif msg_type in ("start_analysis", "user_query"):
                 request_id = msg.get("request_id", f"req_{uuid.uuid4().hex[:8]}")
+                if is_supabase_configured() and not get_settings().supabase_access_token:
+                    await websocket.send_text(json.dumps({
+                        "type": "auth_required",
+                        "request_id": request_id,
+                    }))
+                    continue
                 cancel_event = stream_manager.register_request(request_id)
                 state_data = msg.get("state") or {}
                 if not isinstance(state_data, dict):

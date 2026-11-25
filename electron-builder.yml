@@ -1,11 +1,19 @@
 appId: com.glance.desktop
 productName: Glance
+files:
+  - "out/**/*"
+  - "package.json"
 directories:
   buildResources: build
   output: release
 extraResources:
   - from: backend/dist/glance-backend
     to: backend
+  - from: build
+    to: build
+    filter:
+      - "*.png"
+      - "*.ico"
 win:
   target:
     - nsis
@@ -20,5 +28,5 @@ nsis:
   differentialPackage: true
 publish:
   provider: github
-  owner: glance-app
-  repo: glance
+  owner: ssshaise
+  repo: Glance

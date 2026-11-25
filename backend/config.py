@@ -69,6 +69,14 @@ class GlanceSettings(BaseModel):
     auto_dismiss_seconds: int = Field(default=0)  # 0 means stay open until closed
     restore_clipboard: bool = Field(default=True)
 
+    # Supabase Cloud Auth & BYOK Onboarding
+    supabase_url: str = Field(default="")
+    supabase_anon_key: str = Field(default="")
+    supabase_access_token: str = Field(default="")
+    supabase_refresh_token: str = Field(default="")
+    supabase_user_json: str = Field(default="")
+    onboarding_completed: bool = Field(default=False)
+
 
 class SettingsManager:
     """Manages application settings persistence and in-memory secrets injection."""
@@ -113,6 +121,10 @@ class SettingsManager:
             data["active_provider"] = os.getenv("GLANCE_ACTIVE_PROVIDER")
         if not data.get("hotkey") and os.getenv("GLANCE_HOTKEY"):
             data["hotkey"] = os.getenv("GLANCE_HOTKEY")
+        if not data.get("supabase_url"):
+            data["supabase_url"] = os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL") or os.getenv("GLANCE_SUPABASE_URL", "")
+        if not data.get("supabase_anon_key"):
+            data["supabase_anon_key"] = os.getenv("SUPABASE_ANON_KEY") or os.getenv("VITE_SUPABASE_ANON_KEY") or os.getenv("GLANCE_SUPABASE_ANON_KEY", "")
 
         try:
             return GlanceSettings(**data)
@@ -136,7 +148,25 @@ class SettingsManager:
                 self.settings.groq_api_key = v
             elif k == "TAVILY_API_KEY" or k_lower == "tavily_api_key":
                 self.settings.tavily_api_key = v
+            elif k == "SUPABASE_URL" or k_lower == "supabase_url":
+                self.settings.supabase_url = v
+            elif k == "SUPABASE_ANON_KEY" or k_lower == "supabase_anon_key":
+                self.settings.supabase_anon_key = v
+            elif k == "SUPABASE_ACCESS_TOKEN" or k_lower == "supabase_access_token":
+                self.settings.supabase_access_token = v
+            elif k == "SUPABASE_REFRESH_TOKEN" or k_lower == "supabase_refresh_token":
+                self.settings.supabase_refresh_token = v
+            elif k == "SUPABASE_USER_JSON" or k_lower == "supabase_user_json":
+                self.settings.supabase_user_json = v
             self._in_memory_secrets[k] = v
+
+    def clear_auth_session(self) -> None:
+        """Clears in-memory Supabase auth tokens on logout."""
+        self.settings.supabase_access_token = ""
+        self.settings.supabase_refresh_token = ""
+        self.settings.supabase_user_json = ""
+        for k in ("SUPABASE_ACCESS_TOKEN", "SUPABASE_REFRESH_TOKEN", "SUPABASE_USER_JSON"):
+            self._in_memory_secrets.pop(k, None)
 
     def save(self) -> None:
         """Saves non-sensitive settings to disk (secrets omitted if zero-plaintext enabled)."""
@@ -144,6 +174,10 @@ class SettingsManager:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             # Create a sanitized copy for disk storage
             data = self.settings.model_dump()
+            # Never persist auth session tokens in plaintext settings.json
+            data["supabase_access_token"] = ""
+            data["supabase_refresh_token"] = ""
+            data["supabase_user_json"] = ""
             # If Electron DPAPI is managing secrets, don't write them to plaintext settings.json
             if self._in_memory_secrets:
                 data["gemini_api_key"] = ""

@@ -1,4 +1,4 @@
-import { BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow, screen } from 'electron';
 import path from 'node:path';
 
 let pillWindow: BrowserWindow | null = null;
@@ -26,11 +26,12 @@ export function showMicroPill(x: number, y: number): void {
     });
 
     pillWindow.setAlwaysOnTop(true, 'screen-saver');
-    const url = process.env.VITE_DEV_SERVER_URL
-      ? `${process.env.VITE_DEV_SERVER_URL}#/pill`
-      : `file://${path.join(__dirname, '../renderer/index.html')}#/pill`;
-
-    pillWindow.loadURL(url);
+    const devUrl = !app.isPackaged ? (process.env.ELECTRON_RENDERER_URL || process.env.VITE_DEV_SERVER_URL) : undefined;
+    if (devUrl) {
+      pillWindow.loadURL(`${devUrl}#/pill`);
+    } else {
+      pillWindow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: 'pill' });
+    }
     pillWindow.on('closed', () => {
       pillWindow = null;
       dragStartPos = null;

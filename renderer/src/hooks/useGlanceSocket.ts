@@ -29,6 +29,7 @@ export function useGlanceSocket() {
         const config = await window.glanceAPI.getBackendConfig();
         if (!active) return;
         setBackendConfig(config);
+        void useGlanceStore.getState().refreshAuthSession();
 
         // Fetch active model and voice preferences on connect
         fetch(`http://127.0.0.1:${config.port}/api/config`, {
@@ -62,6 +63,12 @@ export function useGlanceSocket() {
         ws.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data);
+
+            if (payload.type === 'auth_required') {
+              void useGlanceStore.getState().refreshAuthSession();
+              window.glanceAPI?.showOverlay?.();
+              return;
+            }
 
             if (payload.type === 'capture') {
               const state = payload.state;
@@ -174,10 +181,15 @@ export function useGlanceSocket() {
       }
     }
 
+    const unsubAuth = window.glanceAPI?.onAuthUpdated?.(() => {
+      void useGlanceStore.getState().refreshAuthSession();
+    });
+
     initSocket();
 
     return () => {
       active = false;
+      unsubAuth?.();
       if (socketRef.current) {
         socketRef.current.close();
       }

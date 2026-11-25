@@ -1,3 +1,4 @@
+import { app } from 'electron';
 import { spawn, ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -13,7 +14,7 @@ export async function initializeSidecar(): Promise<{ port: number; token: string
   const token = crypto.randomBytes(32).toString('hex');
   const dataDir = path.join(appData('Glance'), 'Glance');
 
-  const isDev = !process.env.NODE_ENV || process.env.NODE_ENV === 'development' || !process.resourcesPath.includes('resources');
+  const isDev = !app.isPackaged;
 
   let executablePath = 'python';
   let args: string[] = [];
@@ -30,6 +31,9 @@ export async function initializeSidecar(): Promise<{ port: number; token: string
     args = [serverScript];
   } else {
     executablePath = path.join(process.resourcesPath, 'backend/glance-backend.exe');
+    if (!fs.existsSync(executablePath)) {
+      throw new Error(`Packaged backend binary missing at: ${executablePath}`);
+    }
     args = [];
   }
 
@@ -37,8 +41,8 @@ export async function initializeSidecar(): Promise<{ port: number; token: string
 
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
-      reject(new Error('Sidecar failed to emit startup handshake within 15 seconds.'));
-    }, 15000);
+      reject(new Error('Sidecar failed to emit startup handshake within 35 seconds.'));
+    }, 35000);
 
     sidecarProcess = spawn(executablePath, args, {
       env: {
@@ -67,7 +71,7 @@ export async function initializeSidecar(): Promise<{ port: number; token: string
             let res: Response | null = null;
             let lastErr: any = null;
 
-            for (let attempt = 1; attempt <= 25; attempt++) {
+            for (let attempt = 1; attempt <= 50; attempt++) {
               try {
                 res = await fetch(`http://127.0.0.1:${payload.port}/health`, {
                   headers: { Authorization: `Bearer ${token}` }
@@ -87,7 +91,7 @@ export async function initializeSidecar(): Promise<{ port: number; token: string
               resolve(sidecarConfig);
             } else {
               const errMsg = lastErr?.message || (res ? `Status ${res.status}` : 'Unknown error');
-              log.error(`[Sidecar] Health check failed after 25 retries: ${errMsg}`);
+              log.error(`[Sidecar] Health check failed after 50 retries: ${errMsg}`);
               reject(new Error(`Sidecar health check failed: ${errMsg}`));
             }
           } catch (parseErr) {
@@ -129,4 +133,5 @@ export function stopSidecar(): void {
     }
     sidecarProcess = null;
   }
+  sidecarConfig = null;
 }

@@ -1,4 +1,4 @@
-import { BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow, screen } from 'electron';
 import path from 'node:path';
 import { getOverlayWindow } from './overlayWindow';
 
@@ -61,11 +61,12 @@ export function openSnipWindow(): void {
   });
 
   snipWindow.setAlwaysOnTop(true, 'screen-saver');
-  const url = process.env.VITE_DEV_SERVER_URL
-    ? `${process.env.VITE_DEV_SERVER_URL}#/snip`
-    : `file://${path.join(__dirname, '../renderer/index.html')}#/snip`;
-
-  snipWindow.loadURL(url);
+  const devUrl = !app.isPackaged ? (process.env.ELECTRON_RENDERER_URL || process.env.VITE_DEV_SERVER_URL) : undefined;
+  if (devUrl) {
+    snipWindow.loadURL(`${devUrl}#/snip`);
+  } else {
+    snipWindow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: 'snip' });
+  }
   snipWindow.once('ready-to-show', () => {
     if (snipWindow && !snipWindow.isDestroyed()) {
       snipWindow.show();

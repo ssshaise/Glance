@@ -1,3 +1,4 @@
+import { app } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { getOverlayWindow } from './windows/overlayWindow';
 import log from 'electron-log';
@@ -24,7 +25,7 @@ export function setupUpdater(): void {
   });
 
   autoUpdater.on('update-not-available', () => {
-    broadcastStatus({ status: 'checking' });
+    broadcastStatus({ status: 'not-available' });
   });
 
   autoUpdater.on('download-progress', (progressObj) => {
@@ -44,6 +45,10 @@ export function setupUpdater(): void {
 }
 
 export function checkForUpdates(): void {
+  if (!app.isPackaged) {
+    log.info('[Updater] Skipping update check in unpacked dev build.');
+    return;
+  }
   try {
     autoUpdater.checkForUpdates();
   } catch (err) {
