@@ -42,6 +42,15 @@ export interface ToolCallInfo {
 
 export type TabType = 'chat' | 'context' | 'history' | 'settings';
 export type ThemeMode = 'dark' | 'light';
+export type AuthStatus = 'loading' | 'unauthenticated' | 'onboarding' | 'authenticated';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  full_name?: string;
+  avatar_url?: string;
+  provider?: string;
+}
 
 function applyDocumentTheme(theme: ThemeMode) {
   try {
@@ -87,11 +96,16 @@ interface GlanceStoreState {
   ttsAutoRead: boolean;
   speakingMessageId: string | null;
   loadingVoiceMessageId: string | null;
+  authStatus: AuthStatus;
+  supabaseConfigured: boolean;
+  authUser: AuthUser | null;
 
   setActiveTab: (tab: TabType) => void;
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   setActiveModel: (model: string) => void;
+  refreshAuthSession: () => Promise<void>;
+  logoutUser: () => Promise<void>;
   setTtsSettings: (opts: {
     ttsEnabled?: boolean;
     ttsEngine?: 'piper' | 'edge';
@@ -137,9 +151,66 @@ export const useGlanceStore = create<GlanceStoreState>((set, get) => ({
   ttsAutoRead: false,
   speakingMessageId: null,
   loadingVoiceMessageId: null,
+  authStatus: 'loading',
+  supabaseConfigured: true,
+  authUser: null,
 
   setActiveTab: (tab) => set({ activeTab: tab }),
   setActiveModel: (activeModel) => set({ activeModel }),
+  refreshAuthSession: async () => {
+    const cfg = get().backendConfig;
+    if (!cfg) return;
+    try {
+      const res = await fetch(`http://127.0.0.1:${cfg.port}/api/auth/session`, {
+        headers: { Authorization: `Bearer ${cfg.token}` }
+      });
+      if (!res.ok) {
+        set({ authStatus: 'unauthenticated' });
+        return;
+      }
+      const data = await res.json();
+      if (data.refreshed && data.access_token && window.glanceAPI) {
+        await window.glanceAPI.setSecret('SUPABASE_ACCESS_TOKEN', data.access_token);
+        if (data.refresh_token) {
+          await window.glanceAPI.setSecret('SUPABASE_REFRESH_TOKEN', data.refresh_token);
+        }
+        if (data.user) {
+          await window.glanceAPI.setSecret('SUPABASE_USER_JSON', JSON.stringify(data.user));
+        }
+      }
+      const nextStatus: AuthStatus = !data.authenticated
+        ? 'unauthenticated'
+        : data.needs_onboarding
+          ? 'onboarding'
+          : 'authenticated';
+      set({
+        supabaseConfigured: Boolean(data.configured),
+        authUser: data.user || null,
+        authStatus: nextStatus
+      });
+    } catch {
+      set({ authStatus: 'unauthenticated' });
+    }
+  },
+  logoutUser: async () => {
+    const cfg = get().backendConfig;
+    if (cfg) {
+      await fetch(`http://127.0.0.1:${cfg.port}/api/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cfg.token}` }
+      }).catch(() => {});
+    }
+    await window.glanceAPI?.clearAuthSession?.().catch(() => false);
+    set({
+      authStatus: 'unauthenticated',
+      authUser: null,
+      messages: [],
+      capturedState: null,
+      activeRequestId: '',
+      isStreaming: false,
+      activeTab: 'chat'
+    });
+  },
   setTtsSettings: (opts) =>
     set((s) => ({
       ttsEnabled: opts.ttsEnabled ?? s.ttsEnabled,
@@ -177,7 +248,7 @@ export const useGlanceStore = create<GlanceStoreState>((set, get) => ({
           Authorization: `Bearer ${cfg.token}`
         },
         body: JSON.stringify({ theme_mode: next })
-      }).catch(() => {});
+      }).catch(() => { });
     }
   },
   setActiveRequestId: (id) => set({ activeRequestId: id }),

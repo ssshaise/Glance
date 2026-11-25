@@ -15,9 +15,10 @@
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "electron-builder install-app-deps",
-    "build:unpack": "npm run build && electron-builder --dir",
-    "build:win": "npm run build && electron-builder --win --config",
-    "build:sidecar": "cd backend && pyinstaller glance_backend.spec --noconfirm"
+    "build:unpack": "npm run build && electron-builder --dir -c.win.signAndEditExecutable=false",
+    "build:win": "npm run build && electron-builder --win --config -c.win.signAndEditExecutable=false",
+    "build:sidecar": "cd backend && python -m uv sync --extra dev && python -m uv run python -s -m PyInstaller glance_backend.spec --noconfirm --clean",
+    "dist:win": "npm run build:sidecar && npm run build:win"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.0.0",

@@ -12,7 +12,9 @@ import {
   Lock,
   Volume2,
   Square,
-  Loader2
+  Loader2,
+  LogOut,
+  User
 } from 'lucide-react';
 import { playVoice, stopVoice } from '../lib/voicePlayer';
 import type { SecretKeyName } from '../../../electron/preload/types';
@@ -71,6 +73,8 @@ export function SettingsView() {
   const [edgeVoices, setEdgeVoices] = useState<VoiceOption[]>(DEFAULT_EDGE_VOICES);
   const {
     backendConfig,
+    authUser,
+    logoutUser,
     ttsEngine,
     ttsVoice,
     ttsSpeed,
@@ -105,7 +109,13 @@ export function SettingsView() {
         const data = await res.json();
         if (data.active_provider) setProvider(data.active_provider);
         if (data.model && data.model !== 'default') setModel(data.model);
-        if (data.hotkey) setHotkey(data.hotkey);
+        if (data.hotkey) {
+          setHotkey(
+            data.hotkey === '<alt>+g'
+              ? 'Alt+G'
+              : String(data.hotkey).replace(/[<>]/g, '')
+          );
+        }
         setTtsSettings({
           ttsEnabled: typeof data.tts_enabled === 'boolean' ? data.tts_enabled : undefined,
           ttsEngine: data.tts_engine === 'edge' ? 'edge' : data.tts_engine === 'piper' ? 'piper' : undefined,
@@ -288,6 +298,38 @@ export function SettingsView() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0 p-4 space-y-4 overflow-y-auto">
+      {/* Signed-in Account Card */}
+      {authUser && (
+        <div className="p-3 rounded-xl bg-white/80 dark:bg-white/[0.025] border border-black/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-zinc-900 text-white dark:bg-white/[0.1] dark:text-zinc-100 flex items-center justify-center text-[12px] font-semibold shrink-0">
+              {(authUser.full_name || authUser.email || 'U')[0].toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12px] font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                  {authUser.full_name || authUser.email}
+                </span>
+                <span className="text-[9.5px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] text-zinc-500 dark:text-zinc-400">
+                  {authUser.provider || 'email'}
+                </span>
+              </div>
+              {authUser.full_name && authUser.email && (
+                <p className="text-[10.5px] text-zinc-500 truncate">{authUser.email}</p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void logoutUser()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 bg-black/[0.04] hover:bg-black/[0.08] dark:bg-white/[0.04] dark:hover:bg-white/[0.08] transition-colors shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-3 h-3" />
+            <span>Sign out</span>
+          </button>
+        </div>
+      )}
+
       {/* Provider Selector */}
       <div className="space-y-1.5">
         <label className="text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">

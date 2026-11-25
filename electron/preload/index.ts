@@ -20,6 +20,13 @@ const glanceAPI: GlanceAPI = {
   hasSecret: (key) => ipcRenderer.invoke('secrets:has', key),
   deleteSecret: (key) => ipcRenderer.invoke('secrets:delete', key),
   syncSecretsToBackend: () => ipcRenderer.invoke('secrets:sync'),
+  startGoogleOAuth: () => ipcRenderer.invoke('auth:start-google-oauth'),
+  clearAuthSession: () => ipcRenderer.invoke('auth:clear-session'),
+  onAuthUpdated: (callback) => {
+    const sub = () => callback();
+    ipcRenderer.on('auth:updated', sub);
+    return () => ipcRenderer.removeListener('auth:updated', sub);
+  },
   updateHotkey: (accelerator) => ipcRenderer.invoke('shortcuts:update-hotkey', accelerator),
   getAutoLaunch: () => ipcRenderer.invoke('app:get-autolaunch'),
   setAutoLaunch: (enabled) => ipcRenderer.invoke('app:set-autolaunch', enabled),

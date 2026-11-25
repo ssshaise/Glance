@@ -192,3 +192,34 @@ def test_api_tts_voices_and_config_persistence(monkeypatch):
         wav_bytes = synthesize_piper_wav("Hello Glance local voice.", "en_US-lessac-medium", 1.15)
         assert wav_bytes[:4] == b"RIFF"
         assert len(wav_bytes) > 1000
+
+
+def test_supabase_auth_session_and_byok_gating(monkeypatch):
+    test_token = "test-token-auth"
+    monkeypatch.setenv("GLANCE_IPC_TOKEN", test_token)
+    import api as api_mod
+    from config import get_settings_manager
+    from core.auth import normalize_supabase_user, has_ready_ai_provider
+    from fastapi.testclient import TestClient
+
+    mgr = get_settings_manager()
+    mgr.clear_auth_session()
+    client = TestClient(api_mod.app)
+    headers = {"Authorization": f"Bearer {test_token}"}
+
+    res = client.get("/api/auth/session", headers=headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert "configured" in data
+    assert "authenticated" in data
+    assert "needs_onboarding" in data
+
+    user = normalize_supabase_user({
+        "id": "usr_123",
+        "email": "test@glance.ai",
+        "user_metadata": {"full_name": "Glance User"},
+        "app_metadata": {"provider": "google"},
+    })
+    assert user["email"] == "test@glance.ai"
+    assert user["provider"] == "google"
+    assert isinstance(has_ready_ai_provider(), bool)

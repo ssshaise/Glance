@@ -3,7 +3,12 @@ export type SecretKeyName =
   | 'ANTHROPIC_API_KEY'
   | 'GEMINI_API_KEY'
   | 'GROQ_API_KEY'
-  | 'TAVILY_API_KEY';
+  | 'TAVILY_API_KEY'
+  | 'SUPABASE_URL'
+  | 'SUPABASE_ANON_KEY'
+  | 'SUPABASE_ACCESS_TOKEN'
+  | 'SUPABASE_REFRESH_TOKEN'
+  | 'SUPABASE_USER_JSON';
 
 export interface BackendConfig {
   port: number;
@@ -12,7 +17,7 @@ export interface BackendConfig {
 }
 
 export interface UpdateStatusPayload {
-  status: 'checking' | 'available' | 'downloading' | 'downloaded' | 'error';
+  status: 'checking' | 'not-available' | 'available' | 'downloading' | 'downloaded' | 'error';
   version?: string;
   percent?: number;
   error?: string;
@@ -46,6 +51,9 @@ export interface GlanceAPI {
   hasSecret: (key: SecretKeyName) => Promise<boolean>;
   deleteSecret: (key: SecretKeyName) => Promise<boolean>;
   syncSecretsToBackend: () => Promise<boolean>;
+  startGoogleOAuth: () => Promise<{ success: boolean; error?: string }>;
+  clearAuthSession: () => Promise<boolean>;
+  onAuthUpdated: (callback: () => void) => () => void;
   updateHotkey: (accelerator: string) => Promise<boolean>;
   getAutoLaunch: () => Promise<boolean>;
   setAutoLaunch: (enabled: boolean) => Promise<void>;

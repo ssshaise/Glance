@@ -1,12 +1,29 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_all
 
 block_cipher = None
 
+extra_datas = []
+extra_binaries = []
+extra_hidden = []
+
+for pkg in ('piper', 'edge_tts', 'sqlite_vec'):
+    try:
+        d, b, h = collect_all(pkg)
+        if pkg == 'piper':
+            # Keep piper Python modules intact; exclude only training scripts
+            h = [item for item in h if not item.startswith('piper.train')]
+        extra_datas += d
+        extra_binaries += b
+        extra_hidden += h
+    except Exception:
+        pass
+
 a = Analysis(
     ['server.py'],
-    pathex=[],
-    binaries=[],
-    datas=[],
+    pathex=['.'],
+    binaries=extra_binaries,
+    datas=extra_datas,
     hiddenimports=[
         'uvicorn.logging',
         'uvicorn.loops.auto',
@@ -15,14 +32,33 @@ a = Analysis(
         'sqlite_vec',
         'onnxruntime',
         'fastembed',
-        'winrt.windows.media.ocr',
-        'winrt.windows.media.speechsynthesis',
-        'winrt.windows.graphics.imaging',
-        'winrt.windows.storage.streams'
-    ],
+        'piper',
+        'edge_tts',
+        'pyttsx3',
+        'pyttsx3.drivers',
+        'pyttsx3.drivers.sapi5',
+        'pathvalidate',
+        'langchain_google_genai',
+        'langchain_openai',
+        'langchain_anthropic',
+        'langchain_groq',
+        'langchain_ollama',
+        'ddgs',
+        'winsdk.windows.media.ocr',
+        'winsdk.windows.graphics.imaging',
+        'winsdk.windows.storage.streams',
+    ] + extra_hidden,
     excludes=[
-        'PySide6', 'PyQt6', 'PyQt5', 'torch', 'torchvision', 
-        'torchaudio', 'matplotlib', 'scipy', 'tkinter'
+        'PySide6', 'PyQt6', 'PyQt5', 'tkinter',
+        'torch', 'torchvision', 'torchaudio',
+        'tensorflow', 'tensorboard', 'keras',
+        'matplotlib', 'scipy', 'pandas', 'polars', '_polars_runtime_32',
+        'cv2', 'pyarrow', 'duckdb', '_duckdb',
+        'transformers', 'datasets', 'accelerate', 'bitsandbytes', 'diffusers',
+        'patchright', 'playwright', 'selenium', 'googleapiclient', 'nltk',
+        'botocore', 'boto3', 'sympy', 'gevent', 'psycopg2', 'pytest',
+        'IPython', 'jupyter', 'notebook',
+        'piper.train',
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

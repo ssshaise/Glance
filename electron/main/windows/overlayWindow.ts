@@ -1,10 +1,21 @@
-import { BrowserWindow, screen, shell } from 'electron';
+import { app, BrowserWindow, screen, shell } from 'electron';
 import path from 'node:path';
 import { getSidecarConfig } from '../sidecar';
 import { hideMicroPill } from './pillWindow';
 import log from 'electron-log';
 
 let overlayWindow: BrowserWindow | null = null;
+let isAppQuitting = false;
+
+export function markAppQuitting(): void {
+  isAppQuitting = true;
+}
+
+export function resolveBuildAsset(filename: string): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'build', filename)
+    : path.join(__dirname, '../../build', filename);
+}
 
 function syncBoundsToBackend(win: BrowserWindow) {
   try {
@@ -29,12 +40,9 @@ function syncBoundsToBackend(win: BrowserWindow) {
 }
 
 export function createOverlayWindow(): BrowserWindow {
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: workWidth, height: workHeight } = primaryDisplay.workArea;
-
   overlayWindow = new BrowserWindow({
     title: 'Glance',
-    icon: path.join(__dirname, '../../build/tray-icon@2x.png'),
+    icon: resolveBuildAsset('tray-icon@2x.png'),
     width: 520,
     height: 640,
     minWidth: 380,
@@ -74,9 +82,32 @@ export function createOverlayWindow(): BrowserWindow {
   overlayWindow.on('hide', () => {
     if (overlayWindow) syncBoundsToBackend(overlayWindow);
   });
+  overlayWindow.on('close', (event) => {
+    if (!isAppQuitting && overlayWindow && !overlayWindow.isDestroyed()) {
+      event.preventDefault();
+      overlayWindow.hide();
+    }
+  });
+  overlayWindow.on('closed', () => {
+    overlayWindow = null;
+  });
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    overlayWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+  overlayWindow.webContents.on('did-fail-load', (_, errorCode, errorDescription, validatedURL) => {
+    log.error(`[Overlay] did-fail-load (${errorCode}): ${errorDescription} -> ${validatedURL}`);
+  });
+  overlayWindow.webContents.on('render-process-gone', (_, details) => {
+    log.error(`[Overlay] render-process-gone: ${details.reason} (exitCode ${details.exitCode})`);
+  });
+  overlayWindow.webContents.on('console-message', (_, level, message, line, sourceId) => {
+    if (level >= 2) {
+      log.warn(`[Renderer Console L${level}] ${message} (${sourceId}:${line})`);
+    }
+  });
+
+  const devUrl = !app.isPackaged ? (process.env.ELECTRON_RENDERER_URL || process.env.VITE_DEV_SERVER_URL) : undefined;
+  log.info(`[Overlay] Loading renderer from: ${devUrl || path.join(__dirname, '../renderer/index.html')}`);
+  if (devUrl) {
+    overlayWindow.loadURL(devUrl);
   } else {
     overlayWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
@@ -119,26 +150,39 @@ export function positionWindowNearCursor(win: BrowserWindow): void {
   win.setPosition(Math.round(targetX), Math.round(targetY));
 }
 
-export function toggleOverlayWindow(): void {
-  if (!overlayWindow) {
+export function toggleOverlayWindow(focusOnShow = false): void {
+  if (!overlayWindow || overlayWindow.isDestroyed()) {
     createOverlayWindow();
   }
   if (overlayWindow) {
-    if (overlayWindow.isVisible()) {
+    const currentlyVisible = overlayWindow.isVisible();
+    log.info(`[Overlay] toggleOverlayWindow(focus=${focusOnShow}) currentlyVisible=${currentlyVisible}`);
+    if (currentlyVisible) {
       overlayWindow.hide();
     } else {
       positionWindowNearCursor(overlayWindow);
+      const b = overlayWindow.getBounds();
+      log.info(`[Overlay] Showing at x=${b.x}, y=${b.y}, w=${b.width}, h=${b.height}`);
       // Trigger capture on backend sidecar while active target window is in foreground
-      const config = getSidecarConfig();
-      if (config.port && config.token) {
-        fetch(`http://127.0.0.1:${config.port}/api/capture`, {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${config.token}` }
-        }).catch((err) => {
-          log.warn('[Overlay] Trigger capture error:', err);
-        });
+      try {
+        const config = getSidecarConfig();
+        if (config.port && config.token) {
+          fetch(`http://127.0.0.1:${config.port}/api/capture`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${config.token}` }
+          }).catch((err) => {
+            log.warn('[Overlay] Trigger capture error:', err);
+          });
+        }
+      } catch {
+        // Still show the overlay window cleanly even if sidecar isn't ready yet
       }
-      overlayWindow.showInactive();
+      if (focusOnShow) {
+        overlayWindow.show();
+        overlayWindow.focus();
+      } else {
+        overlayWindow.showInactive();
+      }
     }
   }
 }

@@ -7,12 +7,14 @@ import { ChatBubble } from './ChatBubble';
 import { ContextTab } from './ContextTab';
 import { HistoryView } from './HistoryView';
 import { SettingsView } from './SettingsView';
+import { AuthView } from './AuthView';
+import { OnboardingView } from './OnboardingView';
+import { GlanceLogo } from './GlanceLogo';
 import {
   ArrowUp,
   ArrowDown,
   Square,
   Globe,
-  Command,
   AlertCircle,
   Loader2,
   Scissors
@@ -28,6 +30,7 @@ export function OverlayPanel() {
   const {
     activeTab,
     setActiveTab,
+    authStatus,
     messages,
     isStreaming,
     activeRequestId,
@@ -169,7 +172,17 @@ export function OverlayPanel() {
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-hidden relative flex flex-col min-h-0">
-        {activeTab === 'chat' && (
+        {authStatus === 'loading' && (
+          <div className="flex-1 flex flex-col items-center justify-center gap-2 text-zinc-500 dark:text-zinc-400">
+            <Loader2 className="w-5 h-5 animate-spin" />
+            <span className="text-[12px]">Restoring session...</span>
+          </div>
+        )}
+
+        {authStatus === 'unauthenticated' && <AuthView />}
+        {authStatus === 'onboarding' && <OnboardingView />}
+
+        {authStatus === 'authenticated' && activeTab === 'chat' && (
           <div className="flex-1 flex flex-col h-full min-h-0 relative">
             {/* Subtle Web Search Pill */}
             {activeToolCall && (
@@ -204,11 +217,9 @@ export function OverlayPanel() {
             >
               {messages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-center px-6">
-                  <div className="w-10 h-10 rounded-xl bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.08] flex items-center justify-center mb-3.5 shadow-xs">
-                    <Command className="w-4.5 h-4.5 text-zinc-700 dark:text-zinc-300 stroke-[1.7]" />
-                  </div>
+                  <GlanceLogo className="w-12 h-12 mb-3.5" />
                   <p className="text-[14px] font-medium text-zinc-800 dark:text-zinc-100 tracking-[-0.01em]">
-                    Glance Ready
+                    Ready?
                   </p>
                   <p className="text-[12px] text-zinc-500 mt-1.5 max-w-[290px] leading-relaxed">
                     Highlight text anywhere on your screen, circle a region, or ask a question below.
@@ -294,9 +305,9 @@ export function OverlayPanel() {
           </div>
         )}
 
-        {activeTab === 'context' && <ContextTab />}
-        {activeTab === 'history' && <HistoryView />}
-        {activeTab === 'settings' && <SettingsView />}
+        {authStatus === 'authenticated' && activeTab === 'context' && <ContextTab />}
+        {authStatus === 'authenticated' && activeTab === 'history' && <HistoryView />}
+        {authStatus === 'authenticated' && activeTab === 'settings' && <SettingsView />}
       </div>
     </div>
   );

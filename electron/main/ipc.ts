@@ -5,7 +5,9 @@ import { getOverlayWindow, positionWindowNearCursor } from './windows/overlayWin
 import { openSnipWindow, closeSnipWindow, getSnipWindow, shouldRestoreOverlayOnCancel } from './windows/snipWindow';
 import { showMicroPill, hideMicroPill, beginPillDrag, movePillBy, endPillDrag } from './windows/pillWindow';
 import { setSecret, hasSecret, deleteSecret, syncSecretsToBackend } from './secrets';
+import { startGoogleOAuthFlow, clearStoredAuthSecrets } from './auth';
 import { updateRegisteredHotkey } from './shortcuts';
+import { refreshTrayMenu } from './tray';
 import { checkForUpdates, downloadUpdate, quitAndInstall } from './updater';
 import { getLogsDir } from './logger';
 import type { SecretKeyName, SnipSubmitPayload } from '../preload/types';
@@ -180,9 +182,34 @@ export function registerIpcHandlers(): void {
     return await syncSecretsToBackend(config.port, config.token);
   });
 
+  ipcMain.handle('auth:start-google-oauth', async () => {
+    return await startGoogleOAuthFlow();
+  });
+
+  ipcMain.handle('auth:clear-session', async () => {
+    return await clearStoredAuthSecrets();
+  });
+
   // 6. Global hotkeys & auto-launch
-  ipcMain.handle('shortcuts:update-hotkey', (_, accelerator: string) => {
-    return updateRegisteredHotkey(accelerator);
+  ipcMain.handle('shortcuts:update-hotkey', async (_, accelerator: string) => {
+    const ok = updateRegisteredHotkey(accelerator);
+    if (ok) {
+      refreshTrayMenu(accelerator);
+      try {
+        const config = getSidecarConfig();
+        await fetch(`http://127.0.0.1:${config.port}/api/config`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${config.token}`
+          },
+          body: JSON.stringify({ hotkey: accelerator })
+        });
+      } catch {
+        // Hotkey stays active even if config sync fails
+      }
+    }
+    return ok;
   });
 
   ipcMain.handle('app:get-autolaunch', () => {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useGlanceStore } from '../store/useGlanceStore';
+import { GlanceLogo } from './GlanceLogo';
 import {
-  Command,
   Pin,
   PinOff,
   Scissors,
@@ -17,8 +17,9 @@ import {
 } from 'lucide-react';
 
 export function HeaderBar() {
-  const { activeTab, setActiveTab, capturedState, theme, toggleTheme, messages, newChat } = useGlanceStore();
+  const { activeTab, setActiveTab, capturedState, theme, toggleTheme, messages, newChat, authStatus } = useGlanceStore();
   const [isPinned, setIsPinned] = useState(true);
+  const isAuthenticated = authStatus === 'authenticated';
 
   const togglePin = () => {
     const next = !isPinned;
@@ -53,10 +54,10 @@ export function HeaderBar() {
       {/* Left: Restrained Monochrome Mark & Window Context */}
       <div className="flex items-center gap-2 min-w-0 overflow-hidden">
         <div
-          className="w-5 h-5 rounded-md bg-zinc-900 border border-black/10 dark:bg-white/[0.07] dark:border-white/[0.1] flex items-center justify-center shrink-0"
+          className="w-5 h-5 flex items-center justify-center shrink-0"
           title="Glance"
         >
-          <Command className="w-3 h-3 text-zinc-100 dark:text-zinc-200 stroke-[2]" />
+          <GlanceLogo className="w-5 h-5" />
         </div>
         <span className="hidden min-[485px]:inline text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100 tracking-[-0.01em] shrink-0">
           Glance
@@ -73,37 +74,39 @@ export function HeaderBar() {
       </div>
 
       {/* Center: macOS Segmented Navigation */}
-      <div
-        className="flex items-center bg-black/[0.05] dark:bg-black/30 p-0.5 rounded-lg border border-black/[0.06] dark:border-white/[0.06] shrink-0"
-        style={{ WebkitAppRegion: 'no-drag' } as any}
-      >
-        <button onClick={() => setActiveTab('chat')} className={navBtnClass('chat')} title="Chat">
-          <MessageSquare className="hidden min-[450px]:block w-3 h-3 shrink-0" />
-          <span>Chat</span>
-        </button>
+      {isAuthenticated && (
+        <div
+          className="flex items-center bg-black/[0.05] dark:bg-black/30 p-0.5 rounded-lg border border-black/[0.06] dark:border-white/[0.06] shrink-0"
+          style={{ WebkitAppRegion: 'no-drag' } as any}
+        >
+          <button onClick={() => setActiveTab('chat')} className={navBtnClass('chat')} title="Chat">
+            <MessageSquare className="hidden min-[450px]:block w-3 h-3 shrink-0" />
+            <span>Chat</span>
+          </button>
 
-        <button onClick={() => setActiveTab('context')} className={navBtnClass('context')} title="Context">
-          <FileText className="hidden min-[450px]:block w-3 h-3 shrink-0" />
-          <span>Context</span>
-        </button>
+          <button onClick={() => setActiveTab('context')} className={navBtnClass('context')} title="Context">
+            <FileText className="hidden min-[450px]:block w-3 h-3 shrink-0" />
+            <span>Context</span>
+          </button>
 
-        <button onClick={() => setActiveTab('history')} className={navBtnClass('history')} title="History">
-          <Clock className="hidden min-[450px]:block w-3 h-3 shrink-0" />
-          <span>History</span>
-        </button>
+          <button onClick={() => setActiveTab('history')} className={navBtnClass('history')} title="History">
+            <Clock className="hidden min-[450px]:block w-3 h-3 shrink-0" />
+            <span>History</span>
+          </button>
 
-        <button onClick={() => setActiveTab('settings')} className={navBtnClass('settings')} title="Settings">
-          <Settings className="hidden min-[450px]:block w-3 h-3 shrink-0" />
-          <span>Settings</span>
-        </button>
-      </div>
+          <button onClick={() => setActiveTab('settings')} className={navBtnClass('settings')} title="Settings">
+            <Settings className="hidden min-[450px]:block w-3 h-3 shrink-0" />
+            <span>Settings</span>
+          </button>
+        </div>
+      )}
 
       {/* Right: Monochrome Utility, Theme Toggle & Window Controls */}
       <div
         className="flex items-center gap-0.5 text-zinc-500 dark:text-zinc-400 shrink-0"
         style={{ WebkitAppRegion: 'no-drag' } as any}
       >
-        {messages.length > 0 && (
+        {isAuthenticated && messages.length > 0 && (
           <button
             onClick={newChat}
             title="New Chat"
@@ -113,13 +116,15 @@ export function HeaderBar() {
           </button>
         )}
 
-        <button
-          onClick={handleSnip}
-          title="Freehand Snip Region (Alt+Shift+G)"
-          className="p-1 min-[440px]:p-1.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
-        >
-          <Scissors className="w-3.5 h-3.5" />
-        </button>
+        {isAuthenticated && (
+          <button
+            onClick={handleSnip}
+            title="Freehand Snip Region (Alt+Shift+G)"
+            className="p-1 min-[440px]:p-1.5 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
+          >
+            <Scissors className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         <button
           onClick={togglePin}

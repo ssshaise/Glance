@@ -17,13 +17,13 @@ jobs:
           python-version: '3.11'
 
       - name: Install uv Package Manager
-        run: curl -sSf https://astral.sh/uv/install.ps1 | iex
+        run: python -m pip install uv
 
       - name: Build Python Sidecar Executable (--onedir)
         run: |
           cd backend
-          python -m uv sync
-          python -m pyinstaller glance_backend.spec --noconfirm
+          python -m uv sync --extra dev
+          python -m uv run python -s -m PyInstaller glance_backend.spec --noconfirm --clean
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
