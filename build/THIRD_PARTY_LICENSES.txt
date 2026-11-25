@@ -1,0 +1,10 @@
+Glance AI Companion - Third Party Licenses
+==================================================
+Electron: MIT License
+FastAPI: MIT License
+LangChain / LangGraph: MIT License
+React: MIT License
+Tailwind CSS: MIT License
+KaTeX: MIT License
+fastembed: Apache 2.0 License
+sqlite-vec: MIT / Apache 2.0 License
