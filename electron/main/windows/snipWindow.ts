@@ -65,7 +65,7 @@ export function openSnipWindow(): void {
   if (devUrl) {
     snipWindow.loadURL(`${devUrl}#/snip`);
   } else {
-    snipWindow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: 'snip' });
+    snipWindow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: '/snip' });
   }
   snipWindow.once('ready-to-show', () => {
     if (snipWindow && !snipWindow.isDestroyed()) {

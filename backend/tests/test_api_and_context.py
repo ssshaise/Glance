@@ -223,3 +223,20 @@ def test_supabase_auth_session_and_byok_gating(monkeypatch):
     assert user["email"] == "test@glance.ai"
     assert user["provider"] == "google"
     assert isinstance(has_ready_ai_provider(), bool)
+
+    # Verify per-user secret clearing and onboarding isolation
+    mgr.inject_secrets({
+        "SUPABASE_USER_JSON": '{"id": "user_a", "email": "a@glance.ai"}',
+        "GROQ_API_KEY": "gsk_user_a_secret",
+    })
+    assert mgr.get_api_key("groq") == "gsk_user_a_secret"
+    assert has_ready_ai_provider() is True
+    mgr.mark_user_onboarded("user_a")
+
+    # Switching to user_b with empty synced secret must clear user_a's key & require onboarding
+    mgr.inject_secrets({
+        "SUPABASE_USER_JSON": '{"id": "user_b", "email": "b@glance.ai"}',
+        "GROQ_API_KEY": "",
+    })
+    assert mgr.get_api_key("groq") == ""
+    assert has_ready_ai_provider() is False

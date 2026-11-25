@@ -30,7 +30,7 @@ export function showMicroPill(x: number, y: number): void {
     if (devUrl) {
       pillWindow.loadURL(`${devUrl}#/pill`);
     } else {
-      pillWindow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: 'pill' });
+      pillWindow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: '/pill' });
     }
     pillWindow.on('closed', () => {
       pillWindow = null;

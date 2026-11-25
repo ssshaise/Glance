@@ -279,6 +279,10 @@ async def snip_capture_endpoint(req: SnipRequest):
     if right <= left or bottom <= top:
         raise HTTPException(status_code=400, detail="Empty snip region")
 
+    if is_supabase_configured() and not get_settings().supabase_access_token:
+        await manager.broadcast({"type": "auth_required"})
+        return {"status": "auth_required", "has_ocr": False}
+
     pil_img, b64_img = ScreenCapture.capture_region(rect=(left, top, right, bottom), min_size=16)
     if not pil_img:
         return {"status": "error", "message": "Failed to capture screen region"}
@@ -425,8 +429,8 @@ async def auth_reset_password_endpoint(req: AuthResetRequest):
 
 @app.post("/api/auth/complete-onboarding", dependencies=[Depends(verify_bearer_token)])
 async def auth_complete_onboarding_endpoint():
-    """Marks BYOK/Ollama onboarding step complete."""
-    get_settings_manager().update(onboarding_completed=True)
+    """Marks BYOK/Ollama onboarding step complete for the active user."""
+    get_settings_manager().mark_user_onboarded()
     return {"status": "ok", "needs_onboarding": not has_ready_ai_provider()}
 
 

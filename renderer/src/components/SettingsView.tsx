@@ -143,15 +143,26 @@ export function SettingsView() {
   }, [backendConfig]);
 
   useEffect(() => {
-    checkKeyStatus();
+    void checkKeyStatus();
     setTestStatus({ checking: false });
-  }, [provider]);
+  }, [provider, authUser?.id]);
 
   const checkKeyStatus = async () => {
     if (!window.glanceAPI) return;
     const keyName = getSecretKeyName(provider);
     const exists = await window.glanceAPI.hasSecret(keyName);
     setHasKey(exists);
+  };
+
+  const handleClearKey = async () => {
+    if (!window.glanceAPI) return;
+    const keyName = getSecretKeyName(provider);
+    const ok = await window.glanceAPI.deleteSecret(keyName);
+    if (ok) {
+      setHasKey(false);
+      setApiKeyInput('');
+      setTestStatus({ checking: false });
+    }
   };
 
   const loadAutoLaunch = async () => {
@@ -362,11 +373,21 @@ export function SettingsView() {
               <span>API Key ({getSecretKeyName(provider)})</span>
             </span>
             {hasKey ? (
-              <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-md flex items-center gap-1">
-                <Check className="w-3 h-3" /> Stored in Vault
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-md flex items-center gap-1">
+                  <Check className="w-3 h-3" /> Stored in Vault
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleClearKey()}
+                  className="text-[10px] text-zinc-500 hover:text-red-500 dark:hover:text-red-400 px-1.5 py-0.5 rounded hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  title="Remove stored API key for this account"
+                >
+                  Clear
+                </button>
+              </div>
             ) : (
-              <span className="text-[10px] text-zinc-500">Using .env / Not set</span>
+              <span className="text-[10px] text-zinc-500">Not set</span>
             )}
           </div>
 

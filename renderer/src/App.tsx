@@ -14,11 +14,13 @@ function App() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  if (route === '#/snip') {
+  const normalizedRoute = route.replace(/^#\/?/, '#/');
+
+  if (normalizedRoute === '#/snip') {
     return <SnipCanvas />;
   }
 
-  if (route === '#/pill') {
+  if (normalizedRoute === '#/pill') {
     return <MicroPill />;
   }
 

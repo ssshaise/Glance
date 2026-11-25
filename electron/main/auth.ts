@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { shell } from 'electron';
 import log from 'electron-log';
 import { getSidecarConfig } from './sidecar';
-import { setSecret, deleteSecret } from './secrets';
+import { setSecret, deleteSecret, syncSecretsToBackend } from './secrets';
 import { getOverlayWindow } from './windows/overlayWindow';
 
 function base64Url(buf: Buffer): string {
@@ -171,6 +171,7 @@ export async function startGoogleOAuthFlow(): Promise<{ success: boolean; error?
             if (authData.user) {
               await setSecret('SUPABASE_USER_JSON', JSON.stringify(authData.user));
             }
+            await syncSecretsToBackend(cfg.port, cfg.token);
 
             res.writeHead(200);
             res.end('ok');

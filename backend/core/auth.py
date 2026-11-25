@@ -43,15 +43,24 @@ def normalize_supabase_user(raw: Optional[Dict[str, Any]]) -> Optional[Dict[str,
 
 
 def has_ready_ai_provider() -> bool:
-    """Returns True if the user already has a local LLM or API key ready."""
+    """Returns True if the active user already has a local LLM or API key ready."""
     mgr = get_settings_manager()
     settings = mgr.settings
+    user_id = mgr.get_active_user_id()
+
+    if user_id:
+        if user_id in (settings.onboarded_users or []):
+            return True
+        for p in ("gemini", "groq", "openai", "anthropic"):
+            if mgr.get_api_key(p):
+                return True
+        return False
+
     if settings.onboarding_completed:
         return True
     active = settings.active_provider
     if active in ("ollama", "local_openai"):
         return True
-    # Ready if active provider OR any cloud provider has a key stored
     for p in ("gemini", "groq", "openai", "anthropic"):
         if mgr.get_api_key(p):
             return True
