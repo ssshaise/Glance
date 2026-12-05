@@ -1,6 +1,6 @@
 {
   "name": "glance",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Context-Aware Multimodal AI Desktop Companion",
   "main": "./out/main/index.js",
   "author": "Glance Team",

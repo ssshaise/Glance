@@ -16,7 +16,7 @@ from agent.prompts import (
     MODE_INSTRUCTIONS,
     SYNTHESIS_SYSTEM_PROMPT,
 )
-from agent.providers import get_llm
+from agent.providers import get_llm, supports_vision, get_active_model_name, GROQ_VISION_MODEL
 from config import get_settings, get_settings_manager
 
 
@@ -52,7 +52,13 @@ def classify_node(state: GlanceState) -> Dict[str, Any]:
 
     try:
         llm = get_llm(streaming=False)
-        prompt = f"{CLASSIFICATION_PROMPT}\n\nSnippet:\n{text}\n\nActive Window:\n{state.window_title}"
+        ctx_preview = (state.page_context or "")[:600]
+        prompt = (
+            f"{CLASSIFICATION_PROMPT}\n\n"
+            f"Snippet:\n{text}\n\n"
+            f"Active Window:\n{state.window_title}\n\n"
+            f"Surrounding Context:\n{ctx_preview}"
+        )
         res = llm.invoke(prompt)
         parsed = clean_json_response(res.content if hasattr(res, "content") else str(res))
         classification = parsed.get("classification", "prose")
@@ -71,7 +77,7 @@ def route_and_plan_node(state: GlanceState) -> Dict[str, Any]:
         prompt = ROUTING_AND_PLANNING_PROMPT.format(
             selected_text=state.selected_text or state.user_query or "User question",
             window_title=state.window_title or "Desktop",
-            page_context=state.page_context[:500] if state.page_context else "None",
+            page_context=state.page_context[:2500] if state.page_context else "None",
             classification=state.classification,
             mode=state.mode,
         )
@@ -216,6 +222,45 @@ def is_stream_cancelled(request_id: str = "") -> bool:
     return False
 
 
+def _history_has_image(messages: List[Any]) -> bool:
+    """Returns True if any message in conversation history already contains an image_url block."""
+    for msg in messages:
+        content = getattr(msg, "content", None)
+        if isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "image_url":
+                    return True
+    return False
+
+
+def _build_human_message(prompt_text: str, screenshot_b64: str, include_image: bool) -> HumanMessage:
+    """Builds a plain text or multimodal HumanMessage with optional JPEG screenshot payload."""
+    if include_image and screenshot_b64:
+        return HumanMessage(
+            content=[
+                {"type": "text", "text": prompt_text},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{screenshot_b64}"},
+                },
+            ]
+        )
+    return HumanMessage(content=prompt_text)
+
+
+def _strip_images(messages: List[Any]) -> List[Any]:
+    """Converts any multimodal HumanMessage blocks back to plain text for text-only fallback."""
+    cleaned: List[Any] = []
+    for msg in messages:
+        content = getattr(msg, "content", None)
+        if isinstance(msg, HumanMessage) and isinstance(content, list):
+            text_parts = [p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text"]
+            cleaned.append(HumanMessage(content="\n".join(t for t in text_parts if t)))
+        else:
+            cleaned.append(msg)
+    return cleaned
+
+
 def synthesize_node(state: GlanceState) -> Dict[str, Any]:
     """Node 4: Synthesizes final response using the configured LLM with real-time streaming and vision."""
     if is_stream_cancelled(state.request_id):
@@ -244,48 +289,70 @@ def synthesize_node(state: GlanceState) -> Dict[str, Any]:
         mode_instruction=mode_instruction,
     )
 
-    # Build message chain
     history_messages = list(state.messages) if state.messages else []
     settings = get_settings()
-    
-    # If follow up query from user
+    active_model = get_active_model_name(settings)
+    model_has_vision = supports_vision(settings.active_provider, active_model)
+
+    attach_image = False
+    vision_model_override: Optional[str] = None
+    if state.screenshot_b64:
+        if model_has_vision:
+            attach_image = True
+        elif settings.active_provider == "groq" and (state.is_snip or state.user_query or not state.selected_text):
+            attach_image = True
+            vision_model_override = GROQ_VISION_MODEL
+
     if state.user_query:
-        last_content = history_messages[-1].content if history_messages else ""
-        if last_content != state.user_query:
-            prompt_text = f"User Question: {state.user_query}"
-            if state.selected_text:
-                prompt_text = f"Context snippet:\n```\n{state.selected_text}\n```\n\nQuestion: {state.user_query}"
-            history_messages.append(HumanMessage(content=prompt_text))
+        # api.py appends HumanMessage(content=state.user_query) to state.messages before invoking;
+        # upgrade that trailing plain message in-place so context snippet + screenshot are included.
+        already_queued_tail = (
+            bool(history_messages)
+            and isinstance(history_messages[-1], HumanMessage)
+            and history_messages[-1].content == state.user_query
+        )
+        prior_messages = history_messages[:-1] if already_queued_tail else history_messages
+        include_img_this_turn = attach_image and not _history_has_image(prior_messages)
+
+        has_real_selection = bool(state.selected_text and not state.selected_text.startswith("[Snipped"))
+        if has_real_selection:
+            prompt_text = f"Context snippet:\n```\n{state.selected_text}\n```\n\nQuestion: {state.user_query}"
+        elif state.is_snip:
+            prompt_text = f"Referring to the attached snipped screen region from '{state.window_title}', answer:\n\n{state.user_query}"
+        else:
+            prompt_text = f"Question about active window '{state.window_title}': {state.user_query}"
+
+        if not include_img_this_turn and state.screenshot_b64 and not _history_has_image(prior_messages) and not attach_image:
+            prompt_text += "\n\n(Note: Current model is text-only; only OCR text and window metadata are available.)"
+
+        history_messages = prior_messages + [_build_human_message(prompt_text, state.screenshot_b64, include_img_this_turn)]
     elif not history_messages:
         if state.is_snip:
-            ocr_part = f"\n\nExtracted text inside circled region:\n```\n{state.selected_text}\n```" if state.selected_text and not state.selected_text.startswith("[Snipped") else ""
-            prompt_text = f"The user circled/snipped a specific region from '{state.window_title}' to understand it.{ocr_part}\nExplain what is shown in the circled region clearly and concisely."
-        else:
-            prompt_text = f"Explain the following target from '{state.window_title}':\n\n```\n{state.selected_text}\n```"
-        # Support vision for providers that accept multimodal images
-        if state.screenshot_b64 and settings.active_provider in ("gemini", "openai", "anthropic"):
-            history_messages.append(
-                HumanMessage(
-                    content=[
-                        {"type": "text", "text": prompt_text},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{state.screenshot_b64}"},
-                        },
-                    ]
-                )
+            ocr_part = (
+                f"\n\nExtracted text inside circled region:\n```\n{state.selected_text}\n```"
+                if state.selected_text and not state.selected_text.startswith("[Snipped")
+                else ""
+            )
+            prompt_text = (
+                f"The user circled/snipped a specific region from '{state.window_title}' to understand it.{ocr_part}\n"
+                "Explain what is shown in the circled region clearly and concisely."
             )
         else:
-            if state.is_snip and (not state.selected_text or state.selected_text.startswith("[Snipped")):
-                prompt_text += "\n\n(Note: Current provider is text-only and no readable text was detected inside the circled area. Mention that switching to a vision-capable provider like Gemini/OpenAI in Settings enables direct image/diagram inspection, and summarize any surrounding window context available.)"
-            history_messages.append(HumanMessage(content=prompt_text))
+            prompt_text = f"Explain the following target from '{state.window_title}':\n\n```\n{state.selected_text}\n```"
+
+        if state.is_snip and not attach_image and (not state.selected_text or state.selected_text.startswith("[Snipped")):
+            prompt_text += (
+                "\n\n(Note: Current model is text-only and no readable text was detected inside the circled area. "
+                "Suggest selecting a vision-capable model such as Gemini, GPT-4o, Claude, or Groq Llama 4 Scout in Settings for direct visual inspection.)"
+            )
+        history_messages.append(_build_human_message(prompt_text, state.screenshot_b64, attach_image))
 
     full_messages = [SystemMessage(content=system_text)] + history_messages
 
-    try:
-        llm = get_llm(streaming=True)
-        chunks = []
-        stream_iter = llm.stream(full_messages)
+    def _stream_once(messages_to_send: List[Any], override: Optional[str]) -> str:
+        llm = get_llm(streaming=True, model_override=override)
+        chunks: List[str] = []
+        stream_iter = llm.stream(messages_to_send)
         try:
             for chunk in stream_iter:
                 if is_stream_cancelled(state.request_id):
@@ -300,8 +367,19 @@ def synthesize_node(state: GlanceState) -> Dict[str, Any]:
                     stream_iter.close()
                 except Exception:
                     pass
+        return "".join(chunks)
 
-        content = "".join(chunks)
+    try:
+        try:
+            content = _stream_once(full_messages, vision_model_override)
+        except Exception as vision_err:
+            if vision_model_override is not None:
+                print(f"[Glance] Vision override '{vision_model_override}' failed ({vision_err}); falling back to text model.")
+                fallback_messages = _strip_images(full_messages)
+                content = _stream_once(fallback_messages, None)
+            else:
+                raise
+
         updated_messages = history_messages + [AIMessage(content=content)]
         return {
             "explanation": content,

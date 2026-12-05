@@ -23,9 +23,17 @@ import {
 export function OverlayPanel() {
   const [inputValue, setInputValue] = useState('');
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const showJumpRef = useRef(false);
+  const isProgrammaticScrollRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const autoScrollEnabledRef = useRef(true);
+
+  const updateShowJumpToBottom = useCallback((next: boolean) => {
+    if (showJumpRef.current === next) return;
+    showJumpRef.current = next;
+    setShowJumpToBottom(next);
+  }, []);
 
   const {
     activeTab,
@@ -46,30 +54,34 @@ export function OverlayPanel() {
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
     if (!el) return;
+    isProgrammaticScrollRef.current = true;
     if (smooth) {
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     } else {
       el.scrollTop = el.scrollHeight;
     }
+    requestAnimationFrame(() => {
+      isProgrammaticScrollRef.current = false;
+    });
   }, []);
 
-  // Auto-scroll & keep Jump-to-latest strictly synced with actual overflow
+  // Auto-scroll & keep Jump-to-latest synced without redundant setState inside useEffect
   useEffect(() => {
     if (messages.length === 0) {
       autoScrollEnabledRef.current = true;
-      setShowJumpToBottom(false);
+      updateShowJumpToBottom(false);
       return;
     }
     const el = scrollRef.current;
     if (!el) return;
     if (el.scrollHeight <= el.clientHeight + 24) {
       autoScrollEnabledRef.current = true;
-      setShowJumpToBottom(false);
+      updateShowJumpToBottom(false);
     }
     if (activeTab === 'chat' && autoScrollEnabledRef.current) {
       scrollToBottom(false);
     }
-  }, [messages, activeTab, scrollToBottom]);
+  }, [messages, activeTab, scrollToBottom, updateShowJumpToBottom]);
 
   // Listen for tray navigation events
   useEffect(() => {
@@ -83,24 +95,25 @@ export function OverlayPanel() {
   }, [setActiveTab]);
 
   const handleScroll = () => {
+    if (isProgrammaticScrollRef.current) return;
     const el = scrollRef.current;
     if (!el || messages.length === 0) {
-      setShowJumpToBottom(false);
+      updateShowJumpToBottom(false);
       return;
     }
     const hasOverflow = el.scrollHeight > el.clientHeight + 24;
     if (!hasOverflow) {
       autoScrollEnabledRef.current = true;
-      setShowJumpToBottom(false);
+      updateShowJumpToBottom(false);
       return;
     }
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (distanceFromBottom > 40) {
       autoScrollEnabledRef.current = false;
-      setShowJumpToBottom(true);
+      updateShowJumpToBottom(true);
     } else if (distanceFromBottom <= 20) {
       autoScrollEnabledRef.current = true;
-      setShowJumpToBottom(false);
+      updateShowJumpToBottom(false);
     }
   };
 
@@ -110,13 +123,13 @@ export function OverlayPanel() {
     if (el.scrollHeight <= el.clientHeight + 24) return;
     if (e.deltaY < 0) {
       autoScrollEnabledRef.current = false;
-      setShowJumpToBottom(true);
+      updateShowJumpToBottom(true);
     }
   };
 
   const handleJumpToBottom = () => {
     autoScrollEnabledRef.current = true;
-    setShowJumpToBottom(false);
+    updateShowJumpToBottom(false);
     scrollToBottom(true);
   };
 
@@ -136,7 +149,7 @@ export function OverlayPanel() {
     if (!query || isStreaming) return;
 
     autoScrollEnabledRef.current = true;
-    setShowJumpToBottom(false);
+    updateShowJumpToBottom(false);
 
     addMessage({
       id: Date.now().toString(),
