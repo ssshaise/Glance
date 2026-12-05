@@ -240,3 +240,98 @@ def test_supabase_auth_session_and_byok_gating(monkeypatch):
     })
     assert mgr.get_api_key("groq") == ""
     assert has_ready_ai_provider() is False
+
+
+def test_supabase_defaults_preserved_without_env_or_settings_file(monkeypatch, tmp_path):
+    import config as config_mod
+
+    for var in (
+        "SUPABASE_URL",
+        "VITE_SUPABASE_URL",
+        "GLANCE_SUPABASE_URL",
+        "SUPABASE_ANON_KEY",
+        "VITE_SUPABASE_ANON_KEY",
+        "GLANCE_SUPABASE_ANON_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    missing_cfg = tmp_path / "settings.json"
+    monkeypatch.setattr(config_mod, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config_mod, "CONFIG_FILE", missing_cfg)
+
+    mgr = config_mod.SettingsManager.__new__(config_mod.SettingsManager)
+    mgr._in_memory_secrets = {}
+    loaded = mgr._load()
+    assert loaded.supabase_url.startswith("https://")
+    assert loaded.supabase_anon_key != ""
+
+    # Legacy settings.json containing empty strings must also fall back to bundled defaults
+    missing_cfg.write_text('{"supabase_url": "", "supabase_anon_key": ""}', encoding="utf-8")
+    loaded_legacy = mgr._load()
+    assert loaded_legacy.supabase_url.startswith("https://")
+    assert loaded_legacy.supabase_anon_key != ""
+
+
+def test_context_preserved_with_selected_text_and_multimodal_groq(monkeypatch):
+    from types import SimpleNamespace
+    from langchain_core.messages import HumanMessage
+    from core.capture import CapturePayload
+    from agent.providers import supports_vision, GROQ_VISION_MODEL
+    from agent.state import GlanceState
+    import agent.nodes as nodes_mod
+    from config import get_settings_manager
+
+    # 1. Highlighting text must still retain surrounding OCR page_context
+    img = Image.new("RGB", (200, 100), color=(255, 255, 255))
+    monkeypatch.setattr(
+        ContextExtractor,
+        "extract_ocr_text",
+        classmethod(lambda cls, _img: "Chapter 3: Differential Evolution uses mutation and crossover."),
+    )
+    payload = CapturePayload(
+        selected_text="mutation",
+        window_title="DifferentialEvolution.pdf",
+        screenshot_image=img,
+        screenshot_b64="ZmFrZQ==",
+    )
+    sel, page_ctx, _, _ = ContextExtractor.process_capture(payload)
+    assert sel == "mutation"
+    assert "Differential Evolution" in page_ctx
+
+    # 2. Provider vision matrix includes Gemini, GPT-4o, Claude, and Groq Llama 4 Vision
+    assert supports_vision("gemini", "gemini-3.8-flash") is True
+    assert supports_vision("openai", "gpt-4o-mini") is True
+    assert supports_vision("groq", "meta-llama/llama-4-scout-17b-16e-instruct") is True
+    assert supports_vision("groq", "openai/gpt-oss-120b") is False
+
+    # 3. Groq text model auto-routes visual snip & typed user_query with screenshot
+    captured_calls = []
+
+    class DummyLLM:
+        def stream(self, messages):
+            captured_calls.append(messages)
+            yield SimpleNamespace(content="Looked at the people in the image.")
+
+    def fake_get_llm(streaming=True, model_override=None):
+        captured_calls.append(("override", model_override))
+        return DummyLLM()
+
+    monkeypatch.setattr(nodes_mod, "get_llm", fake_get_llm)
+    mgr = get_settings_manager()
+    mgr.update(active_provider="groq", groq_model="openai/gpt-oss-120b")
+
+    state = GlanceState(
+        window_title="Photo Viewer",
+        selected_text="[Snipped Visual Region]",
+        user_query="Who are the people in this picture?",
+        screenshot_b64="ZmFrZV9pbWFnZQ==",
+        is_snip=True,
+        messages=[HumanMessage(content="Who are the people in this picture?")],
+    )
+    out = nodes_mod.synthesize_node(state)
+    assert "Looked at the people" in out["explanation"]
+    assert ("override", GROQ_VISION_MODEL) in captured_calls
+    sent_msgs = [c for c in captured_calls if isinstance(c, list)][0]
+    human_msg = sent_msgs[-1]
+    assert isinstance(human_msg.content, list)
+    assert any(part.get("type") == "image_url" for part in human_msg.content)

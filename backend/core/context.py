@@ -24,6 +24,29 @@ class ContextExtractor:
 
     _tesseract_available: Optional[bool] = None
 
+    @staticmethod
+    def _extract_focused_context(ocr_text: str, selected_text: str, max_chars: int = 3500) -> str:
+        """Extracts a rich window of surrounding document OCR centered on selected text."""
+        clean_ocr = (ocr_text or "").strip()
+        if not clean_ocr or len(clean_ocr) <= max_chars:
+            return clean_ocr
+
+        anchor = (selected_text or "").strip().splitlines()[0].strip()[:60] if selected_text else ""
+        if anchor:
+            idx = clean_ocr.lower().find(anchor.lower())
+            if idx != -1:
+                half = max_chars // 2
+                start = max(0, idx - half)
+                end = min(len(clean_ocr), start + max_chars)
+                if end - start < max_chars:
+                    start = max(0, end - max_chars)
+                snippet = clean_ocr[start:end].strip()
+                prefix = "... " if start > 0 else ""
+                suffix = " ..." if end < len(clean_ocr) else ""
+                return f"{prefix}{snippet}{suffix}"
+
+        return clean_ocr[:max_chars].strip() + " ..."
+
     @classmethod
     def is_tesseract_installed(cls) -> bool:
         """Checks if Tesseract binary is available on the system."""
@@ -170,12 +193,12 @@ class ContextExtractor:
 
         sanitized_selection = guardrail_result.sanitized_text
 
-        # 2. If no text was selected, check UIA and OCR (skip heavy UIA/OCR when text is already provided)
+        # 2. Always capture surrounding UIA & OCR context so LLMs see the full document/screen context
         sanitized_page_context = ""
-        if not sanitized_selection:
-            uia_info = {}
-            try:
-                uia_info = UIAutomationHelper.get_element_under_cursor()
+        uia_info: Dict[str, Any] = {}
+        try:
+            uia_info = UIAutomationHelper.get_element_under_cursor()
+            if not sanitized_selection:
                 GENERIC_CONTAINERS = {"document", "window", "pane", "client", "custom", "group", "scrollviewer"}
                 GENERIC_TITLES = {"pdf document", "desktop", "workspace", "chromium", "unknown", ""}
 
@@ -184,26 +207,28 @@ class ContextExtractor:
                     elem_type = uia_info.get("control_type", "").replace("Control", "").strip()
                     if elem_type.lower() not in GENERIC_CONTAINERS and elem_name.lower() not in GENERIC_TITLES:
                         sanitized_selection = f"{elem_name} ({elem_type})" if elem_type else elem_name
-            except Exception as uia_err:
-                print(f"[Glance] UIA inspection error: {uia_err}")
+        except Exception as uia_err:
+            print(f"[Glance] UIA inspection error: {uia_err}")
 
-            # 3. Extract OCR page context from screenshot in full screen mode
-            if payload.screenshot_image:
-                try:
-                    raw_ocr_context = cls.extract_ocr_text(payload.screenshot_image)
+        # 3. Extract surrounding OCR context from screenshot (for both selected-text and full-window captures)
+        if payload.screenshot_image:
+            try:
+                raw_ocr_context = cls.extract_ocr_text(payload.screenshot_image)
+                focused_ocr = cls._extract_focused_context(raw_ocr_context, sanitized_selection)
+                if focused_ocr:
                     ocr_guardrail = PrivacyGuardrails.sanitize(
-                        text=raw_ocr_context,
+                        text=focused_ocr,
                         window_title=payload.window_title,
                         sensitivity=sensitivity,
                     )
                     sanitized_page_context = ocr_guardrail.sanitized_text if ocr_guardrail.is_safe else ""
                     if ocr_guardrail.redactions:
                         guardrail_result.redactions.extend(ocr_guardrail.redactions)
-                except Exception as ocr_err:
-                    print(f"[Glance] OCR page context error: {ocr_err}")
+            except Exception as ocr_err:
+                print(f"[Glance] OCR page context error: {ocr_err}")
 
-            if uia_info.get("summary"):
-                sanitized_page_context = f"[Target Element under cursor: {uia_info['summary']}]\n\n{sanitized_page_context}".strip()
+        if uia_info.get("summary"):
+            sanitized_page_context = f"[Target Element under cursor: {uia_info['summary']}]\n\n{sanitized_page_context}".strip()
 
         # Apply visual pixel redaction to screenshot if present
         final_b64 = payload.screenshot_b64

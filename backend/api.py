@@ -317,6 +317,18 @@ async def snip_capture_endpoint(req: SnipRequest):
     if ocr_text.strip():
         extra_ctx += f"\n\nOCR text in circled region:\n{ocr_text.strip()}"
 
+    # Capture surrounding window text so the agent understands the document/slide around the snipped image
+    if win_rect and win_rect[2] > win_rect[0] and win_rect[3] > win_rect[1]:
+        try:
+            win_img, _ = await asyncio.to_thread(ScreenCapture.capture_region, win_rect, None, 100)
+            if win_img:
+                win_ocr = await asyncio.to_thread(ContextExtractor.extract_ocr_text, win_img)
+                focused_win_ocr = ContextExtractor._extract_focused_context(win_ocr, ocr_text, max_chars=2500)
+                if focused_win_ocr:
+                    extra_ctx += f"\n\nSurrounding Window Context:\n{focused_win_ocr}"
+        except Exception:
+            pass
+
     trigger_capture_broadcast(payload, waiting_for_selection=False, is_snip=True, override_context=extra_ctx)
     return {"status": "ok", "has_ocr": bool(ocr_text.strip())}
 

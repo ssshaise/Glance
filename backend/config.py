@@ -133,10 +133,16 @@ class SettingsManager:
             data["active_provider"] = os.getenv("GLANCE_ACTIVE_PROVIDER")
         if not data.get("hotkey") and os.getenv("GLANCE_HOTKEY"):
             data["hotkey"] = os.getenv("GLANCE_HOTKEY")
-        if not data.get("supabase_url"):
-            data["supabase_url"] = os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL") or os.getenv("GLANCE_SUPABASE_URL", "")
-        if not data.get("supabase_anon_key"):
-            data["supabase_anon_key"] = os.getenv("SUPABASE_ANON_KEY") or os.getenv("VITE_SUPABASE_ANON_KEY") or os.getenv("GLANCE_SUPABASE_ANON_KEY", "")
+        for field_name, env_names in (
+            ("supabase_url", ("SUPABASE_URL", "VITE_SUPABASE_URL", "GLANCE_SUPABASE_URL")),
+            ("supabase_anon_key", ("SUPABASE_ANON_KEY", "VITE_SUPABASE_ANON_KEY", "GLANCE_SUPABASE_ANON_KEY")),
+        ):
+            if not str(data.get(field_name) or "").strip():
+                env_val = next((os.getenv(name, "").strip() for name in env_names if os.getenv(name, "").strip()), "")
+                if env_val:
+                    data[field_name] = env_val
+                else:
+                    data.pop(field_name, None)
 
         try:
             return GlanceSettings(**data)

@@ -52,12 +52,27 @@ const DEFAULT_EDGE_VOICES: VoiceOption[] = [
 const VOICE_SPEED_PRESETS = [0.9, 1.0, 1.15, 1.25, 1.5];
 
 const MODEL_PRESETS: Record<string, string[]> = {
-  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  groq: [
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct',
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+    'qwen/qwen3.8-27b',
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant'
+  ],
   gemini: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-pro-latest'],
   openai: ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
   anthropic: ['claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022'],
-  ollama: ['llama3.2', 'qwen2.5-coder', 'mistral', 'phi3'],
+  ollama: ['llama3.2-vision', 'llama3.2', 'qwen2.5-coder', 'mistral', 'phi3'],
   local_openai: ['local-model', 'qwen2.5-coder', 'llama-3.2']
+};
+
+const isVisionPreset = (p: string, m: string): boolean => {
+  if (p === 'gemini' || p === 'anthropic') return true;
+  if (p === 'openai') return !m.includes('o3-mini');
+  if (p === 'groq') return m.includes('llama-4') || m.includes('vision');
+  return m.includes('vision') || m.includes('llava');
 };
 
 export function SettingsView() {
@@ -144,7 +159,9 @@ export function SettingsView() {
 
   useEffect(() => {
     void checkKeyStatus();
-    setTestStatus({ checking: false });
+    setTestStatus((prev) =>
+      prev.checking || prev.success !== undefined || prev.message ? { checking: false } : prev
+    );
   }, [provider, authUser?.id]);
 
   const checkKeyStatus = async () => {
@@ -444,7 +461,7 @@ export function SettingsView() {
         >
           {MODEL_PRESETS[provider]?.map((m) => (
             <option key={m} value={m} className="bg-white text-zinc-900 dark:bg-zinc-900 dark:text-zinc-200">
-              {m}
+              {m}{isVisionPreset(provider, m) ? ' (Vision + Text)' : ''}
             </option>
           ))}
         </select>

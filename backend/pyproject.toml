@@ -1,6 +1,6 @@
 [project]
 name = "glance-backend"
-version = "2.0.1"
+version = "2.0.2"
 description = "Hardened Headless Python Sidecar for Glance AI Desktop Companion"
 readme = "README.md"
 requires-python = ">=3.11"

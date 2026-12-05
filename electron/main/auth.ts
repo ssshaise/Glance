@@ -79,6 +79,9 @@ export async function startGoogleOAuthFlow(): Promise<{ success: boolean; error?
     const res = await fetch(`http://127.0.0.1:${cfg.port}/api/auth/session`, {
       headers: { Authorization: `Bearer ${cfg.token}` }
     });
+    if (!res.ok) {
+      return { success: false, error: `Backend auth configuration returned status ${res.status}.` };
+    }
     const data = await res.json();
     supabaseUrl = (data?.supabase_url || '').replace(/\/+$/, '');
   } catch {

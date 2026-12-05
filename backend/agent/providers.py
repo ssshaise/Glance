@@ -10,6 +10,34 @@ from typing import Optional, Tuple, Any
 from langchain_core.language_models.chat_models import BaseChatModel
 from config import get_settings, GlanceSettings, ProviderType
 
+GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
+
+
+def supports_vision(provider: Optional[str], model: Optional[str] = "") -> bool:
+    """Returns True if the given provider/model combination supports image_url multimodal inputs."""
+    p = (provider or "").lower()
+    m = (model or "").lower()
+
+    if p == "gemini":
+        return True
+    if p == "anthropic":
+        return True
+    if p == "openai":
+        if "o3-mini" in m or "gpt-3.5" in m:
+            return False
+        return any(tag in m for tag in ("gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o1", "o3", "o4", "vision")) or not m
+    if p == "groq":
+        return any(tag in m for tag in ("llama-4-scout", "llama-4-maverick", "llama-4", "vision"))
+    if p in ("ollama", "local_openai"):
+        return any(tag in m for tag in ("vision", "-vl", "vl-", "llava", "minicpm", "gemma3", "qwen2.5vl", "qwen3-vl", "llama-4", "pixtral", "moondream"))
+    return False
+
+
+def get_active_model_name(settings: GlanceSettings, provider: Optional[str] = None) -> str:
+    """Returns the configured model name for the specified or active provider."""
+    p = provider or settings.active_provider
+    return getattr(settings, f"{p}_model", "") or ""
+
 
 class LLMFactory:
     """Creates and configures LLM chat model instances dynamically."""
@@ -20,6 +48,7 @@ class LLMFactory:
         provider: Optional[ProviderType] = None,
         streaming: bool = True,
         settings_override: Optional[GlanceSettings] = None,
+        model_override: Optional[str] = None,
     ) -> BaseChatModel:
         """Instantiates a BaseChatModel for the requested provider."""
         settings = settings_override or get_settings()
@@ -31,7 +60,7 @@ class LLMFactory:
             if not api_key:
                 raise ValueError("Google Gemini API Key is missing. Enter it in Settings or .env.")
             return ChatGoogleGenerativeAI(
-                model=settings.gemini_model or "gemini-2.0-flash",
+                model=model_override or settings.gemini_model or "gemini-2.0-flash",
                 google_api_key=api_key,
                 temperature=0.3,
                 streaming=streaming,
@@ -43,7 +72,7 @@ class LLMFactory:
             if not api_key:
                 raise ValueError("OpenAI API Key is missing. Enter it in Settings or .env.")
             return ChatOpenAI(
-                model=settings.openai_model or "gpt-4o-mini",
+                model=model_override or settings.openai_model or "gpt-4o-mini",
                 api_key=api_key,
                 temperature=0.3,
                 streaming=streaming,
@@ -55,7 +84,7 @@ class LLMFactory:
             if not api_key:
                 raise ValueError("Anthropic API Key is missing. Enter it in Settings or .env.")
             return ChatAnthropic(
-                model=settings.anthropic_model or "claude-3-5-sonnet-20241022",
+                model=model_override or settings.anthropic_model or "claude-3-5-sonnet-20241022",
                 api_key=api_key,
                 temperature=0.3,
                 streaming=streaming,
@@ -67,7 +96,7 @@ class LLMFactory:
             if not api_key:
                 raise ValueError("Groq API Key is missing. Enter it in Settings or .env.")
             return ChatGroq(
-                model_name=settings.groq_model or "llama-3.3-70b-versatile",
+                model_name=model_override or settings.groq_model or "llama-3.3-70b-versatile",
                 groq_api_key=api_key,
                 temperature=0.3,
                 streaming=streaming,
@@ -76,7 +105,7 @@ class LLMFactory:
         elif p == "ollama":
             from langchain_ollama import ChatOllama
             return ChatOllama(
-                model=settings.ollama_model or "llama3.2",
+                model=model_override or settings.ollama_model or "llama3.2",
                 base_url=settings.ollama_base_url or "http://localhost:11434",
                 temperature=0.3,
                 streaming=streaming,
@@ -85,7 +114,7 @@ class LLMFactory:
         elif p == "local_openai":
             from langchain_openai import ChatOpenAI
             return ChatOpenAI(
-                model=settings.local_openai_model or "local-model",
+                model=model_override or settings.local_openai_model or "local-model",
                 base_url=settings.local_openai_url or "http://localhost:1234/v1",
                 api_key="local-not-needed",
                 temperature=0.3,
@@ -154,5 +183,5 @@ class LLMFactory:
             return False, f"Connection Failed: {err_msg[:150]}"
 
 
-def get_llm(streaming: bool = True) -> BaseChatModel:
-    return LLMFactory.create_llm(streaming=streaming)
+def get_llm(streaming: bool = True, model_override: Optional[str] = None) -> BaseChatModel:
+    return LLMFactory.create_llm(streaming=streaming, model_override=model_override)

@@ -5,20 +5,6 @@ import { playVoice } from '../lib/voicePlayer';
 export function useGlanceSocket() {
   const socketRef = useRef<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
-  const {
-    addToken,
-    setStreamComplete,
-    setBackendError,
-    setCapturedState,
-    setWaitingForSelection,
-    setActiveToolCall,
-    setActiveTab,
-    setBackendConfig,
-    setMessages,
-    startThinking,
-    appendThinkingStep,
-    setThinkingPlan
-  } = useGlanceStore();
 
   useEffect(() => {
     let active = true;
@@ -28,7 +14,7 @@ export function useGlanceSocket() {
         if (!window.glanceAPI) return;
         const config = await window.glanceAPI.getBackendConfig();
         if (!active) return;
-        setBackendConfig(config);
+        useGlanceStore.getState().setBackendConfig(config);
         void useGlanceStore.getState().refreshAuthSession();
 
         // Fetch active model and voice preferences on connect
@@ -63,18 +49,19 @@ export function useGlanceSocket() {
         ws.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data);
+            const store = useGlanceStore.getState();
 
             if (payload.type === 'auth_required') {
-              void useGlanceStore.getState().refreshAuthSession();
+              void store.refreshAuthSession();
               window.glanceAPI?.showOverlay?.();
               return;
             }
 
             if (payload.type === 'capture') {
               const state = payload.state;
-              setCapturedState(state);
-              setActiveTab('chat');
-              setActiveToolCall(null);
+              store.setCapturedState(state);
+              store.setActiveTab('chat');
+              store.setActiveToolCall(null);
 
               const isWaiting = Boolean(
                 payload.waiting_for_selection ||
@@ -84,15 +71,15 @@ export function useGlanceSocket() {
               );
 
               if (isWaiting) {
-                setWaitingForSelection(true);
-                useGlanceStore.getState().resetStream();
-                setMessages([]);
+                store.setWaitingForSelection(true);
+                store.resetStream();
+                store.setMessages([]);
               } else {
-                setWaitingForSelection(false);
+                store.setWaitingForSelection(false);
                 const reqId = `req_${Date.now()}`;
-                useGlanceStore.getState().setActiveRequestId(reqId);
-                setMessages([]);
-                startThinking(
+                store.setActiveRequestId(reqId);
+                store.setMessages([]);
+                store.startThinking(
                   payload.is_snip || state.is_snip
                     ? 'Inspecting circled region...'
                     : 'Thinking & analyzing selection...'
@@ -108,18 +95,18 @@ export function useGlanceSocket() {
             }
 
             // Enforce request_id matching on streaming responses if request_id is present
-            const activeRequestId = useGlanceStore.getState().activeRequestId;
+            const activeRequestId = store.activeRequestId;
             if (!activeRequestId || (payload.request_id && payload.request_id !== activeRequestId)) {
               return;
             }
 
             switch (payload.type) {
               case 'token':
-                addToken(payload.token || payload.content || '');
+                store.addToken(payload.token || payload.content || '');
                 break;
               case 'tool':
               case 'tool_call':
-                setActiveToolCall({
+                store.setActiveToolCall({
                   tool: payload.tool || 'search',
                   status: payload.status || 'running',
                   query: payload.query,
@@ -127,26 +114,26 @@ export function useGlanceSocket() {
                   summary: payload.summary
                 });
                 if (payload.status === 'running' && payload.query) {
-                  appendThinkingStep(`Searching web: "${payload.query}"`);
+                  store.appendThinkingStep(`Searching web: "${payload.query}"`);
                 }
                 break;
               case 'status':
                 if (payload.content) {
-                  appendThinkingStep(payload.content);
+                  store.appendThinkingStep(payload.content);
                 }
                 break;
               case 'plan':
-                setThinkingPlan({
+                store.setThinkingPlan({
                   plan: payload.plan || '',
                   searchQueries: payload.search_queries || [],
                   classification: payload.classification || ''
                 });
                 break;
               case 'cancelled':
-                setStreamComplete();
+                store.setStreamComplete();
                 break;
               case 'finished': {
-                setStreamComplete();
+                store.setStreamComplete();
                 const state = useGlanceStore.getState();
                 if (state.ttsAutoRead && state.ttsEnabled && state.messages.length > 0) {
                   const lastMsg = state.messages[state.messages.length - 1];
@@ -157,7 +144,7 @@ export function useGlanceSocket() {
                 break;
               }
               case 'error':
-                setBackendError(payload.error || payload.content || 'An error occurred.');
+                store.setBackendError(payload.error || payload.content || 'An error occurred.');
                 break;
             }
           } catch (e) {
