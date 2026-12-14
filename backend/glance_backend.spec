@@ -47,6 +47,10 @@ a = Analysis(
         'winsdk.windows.media.ocr',
         'winsdk.windows.graphics.imaging',
         'winsdk.windows.storage.streams',
+        'fitz',
+        'pymupdf',
+        'multipart',
+        'python_multipart',
     ] + extra_hidden,
     excludes=[
         'PySide6', 'PyQt6', 'PyQt5', 'tkinter',

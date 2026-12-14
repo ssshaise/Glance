@@ -1,7 +1,7 @@
 import { app, BrowserWindow, screen, shell } from 'electron';
 import path from 'node:path';
 import { getSidecarConfig } from '../sidecar';
-import { hideMicroPill } from './pillWindow';
+import { hideMicroPill, isMicroPillVisible } from './pillWindow';
 import log from 'electron-log';
 
 let overlayWindow: BrowserWindow | null = null;
@@ -20,9 +20,10 @@ export function resolveBuildAsset(filename: string): string {
 function syncBoundsToBackend(win: BrowserWindow) {
   try {
     if (win.isDestroyed()) return;
-    const [x, y] = win.getPosition();
-    const [width, height] = win.getSize();
+    const dipBounds = win.getBounds();
+    const physBounds = screen.dipToScreenRect(win, dipBounds);
     const visible = win.isVisible();
+    const focused = win.isFocused();
     const config = getSidecarConfig();
     if (config.port && config.token) {
       fetch(`http://127.0.0.1:${config.port}/api/overlay-bounds`, {
@@ -31,7 +32,14 @@ function syncBoundsToBackend(win: BrowserWindow) {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${config.token}`
         },
-        body: JSON.stringify({ x, y, width, height, visible })
+        body: JSON.stringify({
+          x: physBounds.x,
+          y: physBounds.y,
+          width: physBounds.width,
+          height: physBounds.height,
+          visible,
+          focused
+        })
       }).catch(() => {});
     }
   } catch (e) {
@@ -39,7 +47,7 @@ function syncBoundsToBackend(win: BrowserWindow) {
   }
 }
 
-export function createOverlayWindow(): BrowserWindow {
+export function createOverlayWindow(showOnReady = false): BrowserWindow {
   overlayWindow = new BrowserWindow({
     title: 'Glance',
     icon: resolveBuildAsset('tray-icon@2x.png'),
@@ -82,6 +90,12 @@ export function createOverlayWindow(): BrowserWindow {
   overlayWindow.on('hide', () => {
     if (overlayWindow) syncBoundsToBackend(overlayWindow);
   });
+  overlayWindow.on('focus', () => {
+    if (overlayWindow) syncBoundsToBackend(overlayWindow);
+  });
+  overlayWindow.on('blur', () => {
+    if (overlayWindow) syncBoundsToBackend(overlayWindow);
+  });
   overlayWindow.on('close', (event) => {
     if (!isAppQuitting && overlayWindow && !overlayWindow.isDestroyed()) {
       event.preventDefault();
@@ -103,6 +117,22 @@ export function createOverlayWindow(): BrowserWindow {
       log.warn(`[Renderer Console L${level}] ${message} (${sourceId}:${line})`);
     }
   });
+
+  if (showOnReady) {
+    overlayWindow.once('ready-to-show', () => {
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        const primaryDisplay = screen.getPrimaryDisplay();
+        const { x, y, width, height } = primaryDisplay.workArea;
+        const [winW, winH] = overlayWindow.getSize();
+        overlayWindow.setPosition(
+          Math.round(x + (width - winW) / 2),
+          Math.round(y + (height - winH) / 2)
+        );
+        overlayWindow.show();
+        overlayWindow.focus();
+      }
+    });
+  }
 
   const devUrl = !app.isPackaged ? (process.env.ELECTRON_RENDERER_URL || process.env.VITE_DEV_SERVER_URL) : undefined;
   log.info(`[Overlay] Loading renderer from: ${devUrl || path.join(__dirname, '../renderer/index.html')}`);
@@ -160,6 +190,12 @@ export function toggleOverlayWindow(focusOnShow = false): void {
     if (currentlyVisible) {
       overlayWindow.hide();
     } else {
+      if (focusOnShow && isMicroPillVisible()) {
+        hideMicroPill();
+        overlayWindow.show();
+        overlayWindow.focus();
+        return;
+      }
       positionWindowNearCursor(overlayWindow);
       const b = overlayWindow.getBounds();
       log.info(`[Overlay] Showing at x=${b.x}, y=${b.y}, w=${b.width}, h=${b.height}`);

@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw
 from pynput import keyboard, mouse
 
 from config import get_settings
+from core.process_info import is_glance_foreground
 
 # Configure 64-bit ctypes Win32 API signatures to prevent pointer truncation & silent access violations (0xC0000005)
 try:
@@ -177,26 +178,26 @@ class ScreenCapture:
 
     @staticmethod
     def encode_image(img: Image.Image) -> str:
-        """Encodes a PIL image to optimized JPEG Base64."""
+        """Encodes a PIL image to high-clarity JPEG Base64 for vision inspection."""
         buffer = io.BytesIO()
         if img.width > 1920:
             scale = 1920 / img.width
             new_size = (1920, int(img.height * scale))
             img_scaled = img.resize(new_size, Image.Resampling.LANCZOS)
-            img_scaled.save(buffer, format="JPEG", quality=85)
+            img_scaled.save(buffer, format="JPEG", quality=92)
         else:
-            img.save(buffer, format="JPEG", quality=85)
+            img.save(buffer, format="JPEG", quality=92)
         return base64.b64encode(buffer.getvalue()).decode("utf-8")
 
     @staticmethod
     def annotate_freehand_region(img: Image.Image, points: List[Tuple[int, int]]) -> Image.Image:
-        """Draws a subtle highlight outline along user's freehand stroke for multimodal vision context."""
+        """Draws a subtle highlight outline along user's freehand stroke without obscuring figure labels."""
         if not points or len(points) < 2:
             return img
         annotated = img.copy().convert("RGBA")
         overlay = Image.new("RGBA", annotated.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
-        draw.line(points, fill=(99, 102, 241, 210), width=4, joint="curve")
+        draw.line(points, fill=(99, 102, 241, 150), width=3, joint="curve")
         combined = Image.alpha_composite(annotated, overlay).convert("RGB")
         return combined
 
@@ -310,11 +311,13 @@ class GlobalCaptureListener:
         on_selection_captured: Callable[[CapturePayload], None],
         on_preselected_hotkey: Optional[Callable[[CapturePayload], None]] = None,
         get_overlay_bounds_fn: Optional[Callable[[], Tuple[int, int, int, int, bool, int]]] = None,
+        is_overlay_focused_fn: Optional[Callable[[], bool]] = None,
     ):
         self.on_hotkey_triggered = on_hotkey_triggered
         self.on_selection_captured = on_selection_captured
         self.on_preselected_hotkey = on_preselected_hotkey
         self.get_overlay_bounds_fn = get_overlay_bounds_fn
+        self.is_overlay_focused_fn = is_overlay_focused_fn
         self.is_buddy_active = False
         self._hotkey_listener: Optional[keyboard.GlobalHotKeys] = None
         self._mouse_listener: Optional[mouse.Listener] = None
@@ -452,20 +455,27 @@ class GlobalCaptureListener:
             if not self.is_buddy_active:
                 return
 
-            # 1. Require visible overlay and ignore click/drag inside Glance overlay bounds
+            # 1. Never auto-capture when Glance itself is the active/focused window
+            if (self.is_overlay_focused_fn and self.is_overlay_focused_fn()) or is_glance_foreground():
+                return
+
+            # 2. Require visible overlay and ignore click/drag inside Glance physical bounds
             if self.get_overlay_bounds_fn:
                 try:
-                    ox, oy, ow, oh, is_visible, hwnd = self.get_overlay_bounds_fn()
+                    ox, oy, ow, oh, is_visible, _hwnd = self.get_overlay_bounds_fn()
                     if not is_visible:
                         return
-                    # Check if press or release was inside Glance bounds
-                    if (ox - 4 <= cx <= ox + ow + 4 and oy - 4 <= cy <= oy + oh + 4) or \
-                       (ox - 4 <= press_pos[0] <= ox + ow + 4 and oy - 4 <= press_pos[1] <= oy + oh + 4):
+                    pad = 12
+                    if (ox - pad <= cx <= ox + ow + pad and oy - pad <= cy <= oy + oh + pad) or \
+                       (ox - pad <= press_pos[0] <= ox + ow + pad and oy - pad <= press_pos[1] <= oy + oh + pad):
                         return
                 except Exception:
                     pass
 
             time.sleep(0.08)  # Wait for OS selection to settle
+            if (self.is_overlay_focused_fn and self.is_overlay_focused_fn()) or is_glance_foreground():
+                return
+
             selected = SelectionCapture.get_selected_text(timeout_ms=350)
             
             # Only trigger if user actually highlighted non-empty text (at least 2 chars)

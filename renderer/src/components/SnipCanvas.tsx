@@ -152,7 +152,7 @@ export function SnipCanvas() {
         if (py > maxY) maxY = py;
       }
 
-      const pad = 16;
+      const pad = 24;
       const x = Math.max(0, Math.floor(minX - pad));
       const y = Math.max(0, Math.floor(minY - pad));
       const maxRight = Math.min(window.innerWidth, Math.ceil(maxX + pad));

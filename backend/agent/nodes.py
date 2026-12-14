@@ -37,8 +37,12 @@ def classify_node(state: GlanceState) -> Dict[str, Any]:
     if is_stream_cancelled(state.request_id):
         return {"classification": state.classification}
 
-    if state.is_snip and (not state.selected_text or state.selected_text.startswith("[Snipped")):
+    if state.is_snip and not state.user_query:
         return {"classification": "visual_region"}
+    if state.has_new_image and not state.attached_doc_text and not state.selected_text:
+        return {"classification": "visual_region"}
+    if state.attached_doc_text and not state.selected_text:
+        return {"classification": "document"}
 
     # Fast heuristic check for obvious code snippets
     text = (state.selected_text or state.user_query or "").strip()
@@ -72,12 +76,30 @@ def route_and_plan_node(state: GlanceState) -> Dict[str, Any]:
     """Node 2: Generates an internal thought plan and decides if web search is needed."""
     if is_stream_cancelled(state.request_id):
         return {"needs_search": False, "search_queries": [], "plan": "Cancelled"}
+    if state.is_snip and not state.user_query:
+        return {
+            "needs_search": False,
+            "search_queries": [],
+            "plan": "Step 1: Inspect the figure visually (layout, axes, arrows, components) | Step 2: Walk through how the visual parts connect step by step | Step 3: Teach the intuition with an analogy or concrete example",
+        }
+    if state.has_new_image and state.screenshot_b64 and not state.attached_doc_text:
+        return {
+            "needs_search": False,
+            "search_queries": [],
+            "plan": "Step 1: Inspect the attached image visually | Step 2: Address the user's question directly using visual evidence | Step 3: Teach the underlying concept clearly",
+        }
     try:
         llm = get_llm(streaming=False)
+        doc_ctx = (
+            f"[Document: {state.attached_doc_name}]\n{state.attached_doc_text[:1800]}\n\n"
+            if state.attached_doc_text
+            else ""
+        )
+        combined_ctx = (doc_ctx + (state.page_context or "")).strip()[:2500] or "None"
         prompt = ROUTING_AND_PLANNING_PROMPT.format(
             selected_text=state.selected_text or state.user_query or "User question",
             window_title=state.window_title or "Desktop",
-            page_context=state.page_context[:2500] if state.page_context else "None",
+            page_context=combined_ctx,
             classification=state.classification,
             mode=state.mode,
         )
@@ -278,7 +300,12 @@ def synthesize_node(state: GlanceState) -> Dict[str, Any]:
             cy_pct = max(0, min(100, int((state.cursor_pos[1] - state.window_rect[1]) / h * 100)))
             cursor_info = f"\nUser Selection / Cursor Location in Window: approximately {cx_pct}%, {cy_pct}% (X, Y)"
 
-    page_ctx = ((state.page_context or "None available") + cursor_info).strip()
+    doc_block = ""
+    if state.attached_doc_text:
+        doc_label = state.attached_doc_name or "Uploaded Document"
+        doc_block = f"[Attached Document: {doc_label}]\n{state.attached_doc_text}\n\n"
+
+    page_ctx = (doc_block + (state.page_context or "") + cursor_info).strip() or "None available"
 
     system_text = SYNTHESIS_SYSTEM_PROMPT.format(
         window_title=state.window_title or "Document / Desktop",
@@ -299,7 +326,7 @@ def synthesize_node(state: GlanceState) -> Dict[str, Any]:
     if state.screenshot_b64:
         if model_has_vision:
             attach_image = True
-        elif settings.active_provider == "groq" and (state.is_snip or state.user_query or not state.selected_text):
+        elif settings.active_provider == "groq" and (state.is_snip or state.has_new_image or state.user_query or not state.selected_text):
             attach_image = True
             vision_model_override = GROQ_VISION_MODEL
 
@@ -312,38 +339,56 @@ def synthesize_node(state: GlanceState) -> Dict[str, Any]:
             and history_messages[-1].content == state.user_query
         )
         prior_messages = history_messages[:-1] if already_queued_tail else history_messages
-        include_img_this_turn = attach_image and not _history_has_image(prior_messages)
+        include_img_this_turn = attach_image and (state.has_new_image or not _history_has_image(prior_messages))
 
         has_real_selection = bool(state.selected_text and not state.selected_text.startswith("[Snipped"))
-        if has_real_selection:
+        if state.has_new_image and state.screenshot_b64:
+            doc_note = (
+                f" (along with attached document '{state.attached_doc_name}')"
+                if state.attached_doc_text
+                else ""
+            )
+            prompt_text = f"Referring to the newly attached image{doc_note}, answer:\n\n{state.user_query}"
+        elif state.attached_doc_text:
+            prompt_text = (
+                f"Referring to the attached document '{state.attached_doc_name or 'document'}' in context, "
+                f"answer:\n\n{state.user_query}"
+            )
+        elif has_real_selection:
             prompt_text = f"Context snippet:\n```\n{state.selected_text}\n```\n\nQuestion: {state.user_query}"
         elif state.is_snip:
             prompt_text = f"Referring to the attached snipped screen region from '{state.window_title}', answer:\n\n{state.user_query}"
         else:
             prompt_text = f"Question about active window '{state.window_title}': {state.user_query}"
 
-        if not include_img_this_turn and state.screenshot_b64 and not _history_has_image(prior_messages) and not attach_image:
-            prompt_text += "\n\n(Note: Current model is text-only; only OCR text and window metadata are available.)"
+        if not include_img_this_turn and state.screenshot_b64 and (state.has_new_image or not _history_has_image(prior_messages)) and not attach_image:
+            prompt_text += (
+                "\n\n(Note: Current model is text-only and cannot visually inspect the attached image. "
+                "Suggest switching to a vision-capable model such as Gemini, GPT-4o, Claude, or Groq Llama 4 Scout in Settings.)"
+            )
 
         history_messages = prior_messages + [_build_human_message(prompt_text, state.screenshot_b64, include_img_this_turn)]
     elif not history_messages:
         if state.is_snip:
-            ocr_part = (
-                f"\n\nExtracted text inside circled region:\n```\n{state.selected_text}\n```"
+            ocr_hint = (
+                f"\n\nSecondary text labels detected inside region (for spelling reference only — do NOT just summarize this text):\n```\n{state.selected_text}\n```"
                 if state.selected_text and not state.selected_text.startswith("[Snipped")
                 else ""
             )
             prompt_text = (
-                f"The user circled/snipped a specific region from '{state.window_title}' to understand it.{ocr_part}\n"
-                "Explain what is shown in the circled region clearly and concisely."
+                f"The user circled/snipped a figure or visual region from '{state.window_title}' to understand it.{ocr_hint}\n\n"
+                "Treat the attached image as your primary source:\n"
+                "1. Identify what kind of visual this is (diagram, chart, architecture, equation, UI, etc.) and the big-picture idea.\n"
+                "2. Walk the user through the visual step by step (axes, trends, arrows, flow, or components) and explain *why* it works that way—do not merely list OCR labels.\n"
+                "3. Teach the underlying concept intuitively like a human mentor, using a concrete example or analogy."
             )
         else:
-            prompt_text = f"Explain the following target from '{state.window_title}':\n\n```\n{state.selected_text}\n```"
+            prompt_text = f"Explain and teach the following target from '{state.window_title}':\n\n```\n{state.selected_text}\n```"
 
-        if state.is_snip and not attach_image and (not state.selected_text or state.selected_text.startswith("[Snipped")):
+        if state.is_snip and not attach_image:
             prompt_text += (
-                "\n\n(Note: Current model is text-only and no readable text was detected inside the circled area. "
-                "Suggest selecting a vision-capable model such as Gemini, GPT-4o, Claude, or Groq Llama 4 Scout in Settings for direct visual inspection.)"
+                "\n\n(Note: Current model is text-only and cannot visually see the figure—only OCR text/context is available. "
+                "Explicitly tell the user at the top to switch to a vision-capable model such as Gemini, GPT-4o, Claude, or Groq Llama 4 Scout in Settings to inspect figures visually.)"
             )
         history_messages.append(_build_human_message(prompt_text, state.screenshot_b64, attach_image))
 
@@ -375,8 +420,11 @@ def synthesize_node(state: GlanceState) -> Dict[str, Any]:
         except Exception as vision_err:
             if vision_model_override is not None:
                 print(f"[Glance] Vision override '{vision_model_override}' failed ({vision_err}); falling back to text model.")
+                notice = "> *Note: Vision model was unavailable, so this explanation fell back to extracted text only.*\n\n"
+                if _token_callback and not is_stream_cancelled(state.request_id):
+                    _token_callback(notice)
                 fallback_messages = _strip_images(full_messages)
-                content = _stream_once(fallback_messages, None)
+                content = notice + _stream_once(fallback_messages, None)
             else:
                 raise
 

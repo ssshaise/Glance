@@ -1,4 +1,4 @@
-import { Copy, Volume2, Square, Check, Brain, ChevronDown, ChevronRight, Loader2 } from "lucide-react"
+import { Copy, Volume2, Square, Check, Brain, ChevronDown, ChevronRight, Loader2, FileText } from "lucide-react"
 import { useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkMath from "remark-math"
@@ -15,9 +15,11 @@ interface ChatBubbleProps {
   mode?: string
   thinking?: ThinkingState
   isGenerating?: boolean
+  imageB64?: string
+  attachmentName?: string
 }
 
-export function ChatBubble({ id = "ai_msg", sender, text, thinking, isGenerating }: ChatBubbleProps) {
+export function ChatBubble({ id = "ai_msg", sender, text, thinking, isGenerating, imageB64, attachmentName }: ChatBubbleProps) {
   const [copied, setCopied] = useState(false)
   const [showThinking, setShowThinking] = useState(false)
   const speakingMessageId = useGlanceStore((s) => s.speakingMessageId)
@@ -46,8 +48,27 @@ export function ChatBubble({ id = "ai_msg", sender, text, thinking, isGenerating
   if (sender === "user") {
     return (
       <div className="flex justify-end my-1">
-        <div className="bg-zinc-900 text-zinc-50 dark:bg-white/[0.08] dark:text-zinc-100 border border-black/[0.08] dark:border-white/[0.08] rounded-xl rounded-tr-sm px-3.5 py-2 text-[12.5px] max-w-[85%] break-words select-text shadow-xs">
-          {text}
+        <div className="bg-zinc-900 text-zinc-50 dark:bg-white/[0.08] dark:text-zinc-100 border border-black/[0.08] dark:border-white/[0.08] rounded-xl rounded-tr-sm px-3.5 py-2 text-[12.5px] max-w-[85%] break-words select-text shadow-xs space-y-2">
+          {imageB64 && (
+            <img
+              src={`data:image/jpeg;base64,${imageB64}`}
+              alt={attachmentName || "Attached image"}
+              className="max-h-44 rounded-lg border border-white/15 object-contain bg-black/20"
+            />
+          )}
+          {attachmentName && !imageB64 && (
+            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-medium">
+              <FileText className="w-3 h-3 shrink-0" />
+              <span className="truncate max-w-[200px]">{attachmentName}</span>
+            </div>
+          )}
+          {attachmentName && imageB64 && (
+            <div className="flex items-center gap-1 text-[10.5px] opacity-80">
+              <FileText className="w-3 h-3 shrink-0" />
+              <span className="truncate max-w-[200px]">{attachmentName}</span>
+            </div>
+          )}
+          {text && <div>{text}</div>}
         </div>
       </div>
     )

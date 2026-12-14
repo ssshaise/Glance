@@ -74,3 +74,7 @@ export function hideMicroPill(): void {
     pillWindow.hide();
   }
 }
+
+export function isMicroPillVisible(): boolean {
+  return Boolean(pillWindow && !pillWindow.isDestroyed() && pillWindow.isVisible());
+}
