@@ -59,9 +59,6 @@ export function useGlanceSocket() {
 
             if (payload.type === 'capture') {
               const state = payload.state;
-              store.setCapturedState(state);
-              store.setActiveTab('chat');
-              store.setActiveToolCall(null);
 
               const isWaiting = Boolean(
                 payload.waiting_for_selection ||
@@ -71,25 +68,35 @@ export function useGlanceSocket() {
               );
 
               if (isWaiting) {
-                store.setWaitingForSelection(true);
-                store.resetStream();
-                store.setMessages([]);
-              } else {
-                store.setWaitingForSelection(false);
-                const reqId = `req_${Date.now()}`;
-                store.setActiveRequestId(reqId);
-                store.setMessages([]);
-                store.startThinking(
-                  payload.is_snip || state.is_snip
-                    ? 'Inspecting circled region...'
-                    : 'Thinking & analyzing selection...'
-                );
-                ws.send(JSON.stringify({
-                  type: 'start_analysis',
-                  request_id: reqId,
-                  state
-                }));
+                // Do not wipe an active or streaming chat when Glance is restored without a new selection
+                if (store.messages.length === 0 && !store.isStreaming) {
+                  store.setCapturedState(state);
+                  store.setWaitingForSelection(true);
+                  store.resetStream();
+                  store.setMessages([]);
+                }
+                store.setActiveTab('chat');
+                window.glanceAPI?.showOverlay?.();
+                return;
               }
+
+              store.setCapturedState(state);
+              store.setActiveTab('chat');
+              store.setActiveToolCall(null);
+              store.setWaitingForSelection(false);
+              const reqId = `req_${Date.now()}`;
+              store.setActiveRequestId(reqId);
+              store.setMessages([]);
+              store.startThinking(
+                payload.is_snip || state.is_snip
+                  ? 'Inspecting circled region...'
+                  : 'Thinking & analyzing selection...'
+              );
+              ws.send(JSON.stringify({
+                type: 'start_analysis',
+                request_id: reqId,
+                state
+              }));
               window.glanceAPI?.showOverlay?.();
               return;
             }

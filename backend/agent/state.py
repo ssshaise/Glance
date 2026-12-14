@@ -20,6 +20,9 @@ class GlanceState:
     screenshot_b64: str = ""
     image: str = ""  # Alias for screenshot_b64
     is_snip: bool = False
+    has_new_image: bool = False
+    attached_doc_name: str = ""
+    attached_doc_text: str = ""
     mode: str = "deep_dive"  # eli5, deep_dive, code, translate, summarize
     
     # Classification & Planning

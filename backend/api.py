@@ -7,7 +7,7 @@ import uuid
 import json
 import dataclasses
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Depends, HTTPException, Response, status
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Depends, HTTPException, Response, UploadFile, File, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
@@ -22,6 +22,7 @@ try:
     from agent.graph import AgentRunner, stream_manager
     from core.capture import CapturePayload, ScreenCapture, WindowHelper
     from core.context import ContextExtractor
+    from core.multimodal import transcribe_audio, parse_document_upload
     from core.tts import (
         get_tts,
         EDGE_VOICES,
@@ -50,6 +51,7 @@ except ImportError:
     from agent.graph import AgentRunner, stream_manager
     from core.capture import CapturePayload, ScreenCapture, WindowHelper
     from core.context import ContextExtractor
+    from core.multimodal import transcribe_audio, parse_document_upload
     from core.tts import (
         get_tts,
         EDGE_VOICES,
@@ -106,11 +108,14 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 _capture_listener = None
-_overlay_bounds = {"x": 0, "y": 0, "width": 0, "height": 0, "visible": False}
+_overlay_bounds = {"x": 0, "y": 0, "width": 0, "height": 0, "visible": False, "focused": False}
 
 def get_overlay_bounds():
     b = _overlay_bounds
     return (b["x"], b["y"], b["width"], b["height"], b["visible"], 0)
+
+def is_overlay_focused() -> bool:
+    return bool(_overlay_bounds.get("focused", False))
 
 def trigger_capture_broadcast(
     payload: CapturePayload,
@@ -182,6 +187,7 @@ async def lifespan(app: FastAPI):
             on_selection_captured=lambda p: trigger_capture_broadcast(p, waiting_for_selection=False),
             on_preselected_hotkey=lambda p: trigger_capture_broadcast(p, waiting_for_selection=False),
             get_overlay_bounds_fn=get_overlay_bounds,
+            is_overlay_focused_fn=is_overlay_focused,
         )
         # Keep auto-selection inactive until user opens Glance via hotkey/tray
         _capture_listener.set_buddy_active(False)
@@ -305,7 +311,7 @@ async def snip_capture_endpoint(req: SnipRequest):
     width = right - left
     height = bottom - top
     payload = CapturePayload(
-        selected_text=ocr_text.strip() if ocr_text.strip() else "[Snipped Visual Region]",
+        selected_text="[Snipped Visual Region]",
         window_title=title,
         screenshot_image=pil_img,
         screenshot_b64=b64_img,
@@ -315,17 +321,25 @@ async def snip_capture_endpoint(req: SnipRequest):
     )
     extra_ctx = f"Snipped {req.mode} region ({width}x{height}px) from '{title}'."
     if ocr_text.strip():
-        extra_ctx += f"\n\nOCR text in circled region:\n{ocr_text.strip()}"
+        extra_ctx += (
+            "\n\nOCR labels detected inside snipped figure "
+            "(secondary reference only — prioritize inspecting the visual image itself):\n"
+            f"{ocr_text.strip()}"
+        )
 
-    # Capture surrounding window text so the agent understands the document/slide around the snipped image
+    # Capture brief background window text only so the tutor knows what document/topic the figure belongs to
     if win_rect and win_rect[2] > win_rect[0] and win_rect[3] > win_rect[1]:
         try:
             win_img, _ = await asyncio.to_thread(ScreenCapture.capture_region, win_rect, None, 100)
             if win_img:
                 win_ocr = await asyncio.to_thread(ContextExtractor.extract_ocr_text, win_img)
-                focused_win_ocr = ContextExtractor._extract_focused_context(win_ocr, ocr_text, max_chars=2500)
+                focused_win_ocr = ContextExtractor._extract_focused_context(win_ocr, ocr_text, max_chars=1200)
                 if focused_win_ocr:
-                    extra_ctx += f"\n\nSurrounding Window Context:\n{focused_win_ocr}"
+                    extra_ctx += (
+                        "\n\nBackground Window Topic Context "
+                        "(use only to understand the surrounding document, not to replace explaining the circled figure):\n"
+                        f"{focused_win_ocr}"
+                    )
         except Exception:
             pass
 
@@ -622,6 +636,34 @@ async def tts_stop_endpoint():
     get_tts().stop()
     return {"status": "stopped"}
 
+
+@app.post("/api/stt/transcribe", dependencies=[Depends(verify_bearer_token)])
+async def stt_transcribe_endpoint(file: UploadFile = File(...)):
+    """Transcribes uploaded microphone audio using Groq Whisper, OpenAI Whisper, or Gemini."""
+    try:
+        audio_bytes = await file.read()
+        return await transcribe_audio(
+            audio_bytes=audio_bytes,
+            filename=file.filename or "recording.webm",
+            content_type=file.content_type or "audio/webm",
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Speech transcription failed: {e}")
+
+
+@app.post("/api/documents/parse", dependencies=[Depends(verify_bearer_token)])
+async def parse_document_endpoint(file: UploadFile = File(...)):
+    """Parses uploaded PDFs, images, or text/code files into text + optional page preview."""
+    try:
+        file_bytes = await file.read()
+        return await asyncio.to_thread(parse_document_upload, file_bytes, file.filename or "document")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Document parsing failed: {e}")
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     # Cross-process authentication & CSWSH verification
@@ -669,6 +711,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 clean_state = {k: v for k, v in state_data.items() if k in valid_fields}
                 if not clean_state.get("screenshot_b64") and state_data.get("image"):
                     clean_state["screenshot_b64"] = state_data["image"]
+                if not clean_state.get("session_id"):
+                    clean_state["session_id"] = f"sess_{uuid.uuid4().hex[:10]}"
                 clean_state["request_id"] = request_id
                 state = GlanceState(**clean_state)
                 

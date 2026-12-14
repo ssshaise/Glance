@@ -335,3 +335,212 @@ def test_context_preserved_with_selected_text_and_multimodal_groq(monkeypatch):
     human_msg = sent_msgs[-1]
     assert isinstance(human_msg.content, list)
     assert any(part.get("type") == "image_url" for part in human_msg.content)
+
+
+def test_snip_figure_prioritizes_visual_over_ocr(monkeypatch):
+    test_token = "test-token-snip-visual"
+    monkeypatch.setenv("GLANCE_IPC_TOKEN", test_token)
+    import api as api_mod
+    from core.capture import ScreenCapture, WindowHelper
+    from agent.state import GlanceState
+    import agent.nodes as nodes_mod
+    from fastapi.testclient import TestClient
+
+    captured_broadcasts = []
+    img = Image.new("RGB", (200, 140), color=(255, 255, 255))
+
+    monkeypatch.setattr(ScreenCapture, "capture_region", staticmethod(lambda **kwargs: (img, "ZmFrZV9pbWFnZQ==")))
+    monkeypatch.setattr(
+        ContextExtractor,
+        "extract_ocr_text",
+        classmethod(lambda cls, _img: "Encoder -> Attention -> Decoder"),
+    )
+    monkeypatch.setattr(WindowHelper, "get_foreground_window_info", staticmethod(lambda: ("Transformer Paper.pdf", (0, 0, 800, 600))))
+    monkeypatch.setattr(api_mod, "is_supabase_configured", lambda: False)
+    monkeypatch.setattr(api_mod, "trigger_capture_broadcast", lambda payload, **kw: captured_broadcasts.append((payload, kw)))
+
+    client = TestClient(api_mod.app)
+    res = client.post(
+        "/api/snip",
+        headers={"Authorization": f"Bearer {test_token}"},
+        json={"rect": [10, 10, 210, 150], "mode": "freehand"},
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "ok"
+    assert len(captured_broadcasts) == 1
+
+    payload, kw = captured_broadcasts[0]
+    assert kw.get("is_snip") is True
+    assert payload.selected_text == "[Snipped Visual Region]"
+    assert "secondary reference only" in kw.get("override_context", "").lower()
+
+    snip_state = GlanceState(
+        window_title="Transformer Paper.pdf",
+        selected_text=payload.selected_text,
+        page_context=kw.get("override_context", ""),
+        screenshot_b64=payload.screenshot_b64,
+        is_snip=True,
+    )
+    assert nodes_mod.classify_node(snip_state)["classification"] == "visual_region"
+    plan_res = nodes_mod.route_and_plan_node(snip_state)
+    assert plan_res["needs_search"] is False
+    assert "visually" in plan_res["plan"].lower()
+
+
+def test_multimodal_document_parse_stt_and_followup_image(monkeypatch):
+    import io
+    from types import SimpleNamespace
+    import fitz
+    from langchain_core.messages import HumanMessage, AIMessage
+    import api as api_mod
+    import agent.nodes as nodes_mod
+    import core.multimodal as multimodal_mod
+    from agent.state import GlanceState
+    from config import get_settings_manager
+    from fastapi.testclient import TestClient
+
+    test_token = "test-token-multimodal"
+    monkeypatch.setenv("GLANCE_IPC_TOKEN", test_token)
+    headers = {"Authorization": f"Bearer {test_token}"}
+    client = TestClient(api_mod.app)
+
+    # 1. PDF upload -> extracted text + page 1 JPEG preview
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Transformer Attention Architecture Overview")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    pdf_res = client.post(
+        "/api/documents/parse",
+        headers=headers,
+        files={"file": ("notes.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert pdf_res.status_code == 200
+    pdf_data = pdf_res.json()
+    assert pdf_data["file_type"] == "pdf"
+    assert pdf_data["page_count"] == 1
+    assert "Transformer Attention" in pdf_data["extracted_text"]
+    assert len(pdf_data["preview_b64"]) > 50
+
+    # 2. Image upload -> JPEG base64 preview
+    img = Image.new("RGB", (120, 90), color=(30, 120, 200))
+    img_buf = io.BytesIO()
+    img.save(img_buf, format="PNG")
+    img_res = client.post(
+        "/api/documents/parse",
+        headers=headers,
+        files={"file": ("diagram.png", img_buf.getvalue(), "image/png")},
+    )
+    assert img_res.status_code == 200
+    assert img_res.json()["file_type"] == "image"
+    assert len(img_res.json()["preview_b64"]) > 50
+
+    # 3. Unsupported extension rejected cleanly
+    bad_res = client.post(
+        "/api/documents/parse",
+        headers=headers,
+        files={"file": ("archive.zip", b"PK\x03\x04", "application/zip")},
+    )
+    assert bad_res.status_code == 400
+
+    # 4. STT endpoint uses Groq Whisper when key is configured
+    mgr = get_settings_manager()
+    mgr.inject_secrets({
+        "SUPABASE_USER_JSON": '{"id": "stt_user", "email": "stt@glance.ai"}',
+        "GROQ_API_KEY": "gsk_test_stt_key",
+    })
+
+    async def fake_openai_compat(endpoint, api_key, model, audio_bytes, filename, content_type):
+        assert "groq.com" in endpoint
+        assert model == "whisper-large-v3-turbo"
+        assert audio_bytes == b"WEBM_AUDIO_BYTES"
+        return "Explain this figure please"
+
+    monkeypatch.setattr(multimodal_mod, "_transcribe_openai_compatible", fake_openai_compat)
+    stt_res = client.post(
+        "/api/stt/transcribe",
+        headers=headers,
+        files={"file": ("voice.webm", b"WEBM_AUDIO_BYTES", "audio/webm")},
+    )
+    assert stt_res.status_code == 200
+    assert stt_res.json()["text"] == "Explain this figure please"
+    assert stt_res.json()["provider"] == "groq"
+
+    # 5. Multi-turn follow-up with has_new_image=True attaches image even if history already had one
+    captured_msgs = []
+
+    class DummyLLM:
+        def stream(self, messages):
+            captured_msgs.append(messages)
+            yield SimpleNamespace(content="Compared both diagrams and PDF context.")
+
+    monkeypatch.setattr(nodes_mod, "get_llm", lambda streaming=True, model_override=None: DummyLLM())
+    mgr.update(active_provider="gemini", gemini_model="gemini-3.8-flash")
+
+    prior_img_msg = HumanMessage(content=[
+        {"type": "text", "text": "First image"},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,OLD"}},
+    ])
+    state = GlanceState(
+        session_id="sess_multimodal_followup",
+        user_query="Now compare with this new figure and PDF",
+        screenshot_b64="NEW_IMAGE_B64",
+        has_new_image=True,
+        attached_doc_name="notes.pdf",
+        attached_doc_text="Transformer Attention Architecture Overview",
+        messages=[prior_img_msg, AIMessage(content="Sure"), HumanMessage(content="Now compare with this new figure and PDF")],
+    )
+    out = nodes_mod.synthesize_node(state)
+    assert "Compared both" in out["explanation"]
+    sent = captured_msgs[0]
+    assert "Transformer Attention Architecture Overview" in sent[0].content
+    last_human = sent[-1]
+    assert isinstance(last_human.content, list)
+    assert any(
+        p.get("type") == "image_url" and "NEW_IMAGE_B64" in p["image_url"]["url"]
+        for p in last_human.content
+    )
+
+
+def test_auto_capture_ignores_glance_self_selection(monkeypatch):
+    import core.capture as capture_mod
+    import core.process_info as proc_mod
+
+    triggered = []
+    copy_called = []
+
+    monkeypatch.setattr(capture_mod.SelectionCapture, "get_selected_text", classmethod(lambda cls, timeout_ms=350: copy_called.append(True) or "hello"))
+    monkeypatch.setattr(proc_mod, "get_foreground_process_info", lambda: {"exe": "notepad.exe", "title": "Notes", "hwnd": 123, "pid": 9999})
+    monkeypatch.setattr(capture_mod, "is_glance_foreground", lambda: False)
+
+    # 1. Focused Glance overlay must block auto-capture even if coordinates are outside
+    listener = capture_mod.GlobalCaptureListener(
+        on_hotkey_triggered=lambda p: None,
+        on_selection_captured=lambda p: triggered.append(p),
+        get_overlay_bounds_fn=lambda: (100, 100, 400, 500, True, 0),
+        is_overlay_focused_fn=lambda: True,
+    )
+    listener.set_buddy_active(True)
+    listener._check_and_trigger_auto_capture(800, 800, (750, 750))
+    assert triggered == []
+    assert copy_called == []
+
+    # 2. Glance foreground window check must block auto-capture even when is_overlay_focused_fn is False
+    monkeypatch.setattr(capture_mod, "is_glance_foreground", lambda: True)
+    listener2 = capture_mod.GlobalCaptureListener(
+        on_hotkey_triggered=lambda p: None,
+        on_selection_captured=lambda p: triggered.append(p),
+        get_overlay_bounds_fn=lambda: (100, 100, 400, 500, True, 0),
+        is_overlay_focused_fn=lambda: False,
+    )
+    listener2.set_buddy_active(True)
+    listener2._check_and_trigger_auto_capture(800, 800, (750, 750))
+    assert triggered == []
+    assert copy_called == []
+
+    # 3. Physical bounds check blocks drags inside Glance
+    monkeypatch.setattr(capture_mod, "is_glance_foreground", lambda: False)
+    listener2._check_and_trigger_auto_capture(250, 300, (200, 300))
+    assert triggered == []
+    assert copy_called == []

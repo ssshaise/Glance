@@ -64,6 +64,24 @@ export function ContextTab() {
         </div>
       )}
 
+      {/* Attached Document Context */}
+      {capturedState.attached_doc_text && (
+        <div className="p-3 rounded-xl bg-white/80 dark:bg-white/[0.025] border border-black/[0.07] dark:border-white/[0.07] space-y-1.5">
+          <div className="flex items-center justify-between text-zinc-700 dark:text-zinc-300 text-[11.5px] font-medium">
+            <div className="flex items-center gap-2">
+              <FileCode className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+              <span>Attached Document ({capturedState.attached_doc_name || 'Document'})</span>
+            </div>
+            <span className="text-[10px] text-zinc-500 font-normal tabular-nums">
+              {capturedState.attached_doc_text.length} chars
+            </span>
+          </div>
+          <div className="text-[11.5px] text-zinc-700 dark:text-zinc-300 bg-black/[0.04] dark:bg-black/30 p-2.5 rounded-lg border border-black/[0.06] dark:border-white/[0.05] max-h-36 overflow-y-auto whitespace-pre-wrap break-words select-text">
+            {capturedState.attached_doc_text}
+          </div>
+        </div>
+      )}
+
       {/* Visual Context Preview */}
       {screenshot && (
         <div className="p-3 rounded-xl bg-white/80 dark:bg-white/[0.025] border border-black/[0.07] dark:border-white/[0.07] space-y-2">

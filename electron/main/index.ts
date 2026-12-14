@@ -31,6 +31,7 @@ if (!isSingleInstance) {
     registerIpcHandlers();
     setupLifecycleMonitors();
     setupUpdater();
+    setupMediaPermissions();
 
     let initialHotkey = 'Alt+G';
     try {
@@ -57,7 +58,7 @@ if (!isSingleInstance) {
       );
     }
 
-    createOverlayWindow();
+    createOverlayWindow(true);
     setupTray(initialHotkey);
     setupShortcuts(initialHotkey);
   });
@@ -88,5 +89,30 @@ export function applySecurityHeaders(port: number): void {
         'Content-Security-Policy': [csp]
       }
     });
+  });
+}
+
+function setupMediaPermissions(): void {
+  const isAllowedOrigin = (originUrl: string | undefined): boolean => {
+    if (!originUrl) return false;
+    return (
+      originUrl.startsWith('file://') ||
+      originUrl.startsWith('http://localhost:') ||
+      originUrl.startsWith('http://127.0.0.1:')
+    );
+  };
+
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    if (permission === 'media' || permission === 'clipboard-read') {
+      return isAllowedOrigin(requestingOrigin);
+    }
+    return false;
+  });
+
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    if (permission === 'media' || permission === 'clipboard-read') {
+      return callback(isAllowedOrigin(webContents.getURL()));
+    }
+    callback(false);
   });
 }

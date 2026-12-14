@@ -16,6 +16,8 @@ export interface Message {
   text: string;
   mode?: string;
   thinking?: ThinkingState;
+  imageB64?: string;
+  attachmentName?: string;
 }
 
 export interface CapturedState {
@@ -26,6 +28,9 @@ export interface CapturedState {
   screenshot_b64?: string;
   image?: string;
   is_snip?: boolean;
+  has_new_image?: boolean;
+  attached_doc_name?: string;
+  attached_doc_text?: string;
   cursor_x?: number;
   cursor_y?: number;
   mode?: string;
@@ -224,6 +229,7 @@ export const useGlanceStore = create<GlanceStoreState>((set, get) => ({
   newChat: () =>
     set({
       messages: [],
+      capturedState: null,
       activeRequestId: '',
       isStreaming: false,
       activeToolCall: null,
